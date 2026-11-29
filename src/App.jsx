@@ -1,3 +1,4 @@
+import { useRemoteTracking, ApprovalHistory } from './remoteTracking.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SupplierPortal, { RoleGate } from './SupplierPortal.jsx';
 import Landing from './landing/Landing.jsx';
@@ -1586,6 +1587,7 @@ function TrackRequests({ requests, orders, quotations, go }) {
    SECTION 2: DEDICATED REQUEST TRACKING DETAILS (EXACT 10 STAGES + APPROVAL GATE)
    ========================================================================= */
 function RequestTracking({ request, order, quotations, go }) {
+  const remoteTracking = useRemoteTracking(request && request.id);
   if (!request) return <EmptyRequests go={go} />;
 
   const isDraft = request.status === 'Draft';
@@ -1733,12 +1735,17 @@ function RequestTracking({ request, order, quotations, go }) {
           ]}
         />
 
+        {remoteTracking && (
+          <ApprovalHistory history={remoteTracking.history} timeline={remoteTracking.timeline} />
+        )}
+
         {/* Clean 10-Stage Visual Timeline */}
         <div className="request-timeline" style={{ marginTop: '24px' }}>
           {STAGES.map((stageName, i) => {
-            const isBlocked = isRejected && i >= 2;
-            const isDone = !isDraft && !isBlocked && i < currentStageIdx;
-            const isCurrent = !isDraft && !isBlocked && i === currentStageIdx;
+            const remoteStage = remoteTracking && !isDraft ? remoteTracking.timeline[i] : null;
+        const isBlocked = remoteStage ? remoteStage.state === 'rejected' : isRejected && i >= 2;
+            const isDone = remoteStage ? remoteStage.state === 'completed' : !isDraft && !isBlocked && i < currentStageIdx;
+            const isCurrent = remoteStage ? remoteStage.state === 'current' : !isDraft && !isBlocked && i === currentStageIdx;
 
             return (
               <div
@@ -1751,7 +1758,7 @@ function RequestTracking({ request, order, quotations, go }) {
                   <small>
                     {isCurrent ? 'Current Active Stage' : isDone ? 'Completed' : isBlocked ? 'Blocked by Rejection' : 'Upcoming Stage'}
                   </small>
-                  <p>{stageExplanations[i]}</p>
+                  <p>{remoteStage ? remoteStage.description : stageExplanations[i]}</p>
                 </div>
               </div>
             );
