@@ -1,6 +1,7 @@
-import { useRemoteTracking, ApprovalHistory } from './remoteTracking.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SupplierPortal, { RoleGate } from './SupplierPortal.jsx';
+import { useRemoteTracking, ApprovalHistory } from './remoteTracking.jsx';
+import { signIn, signOut, syncCreated, syncApproved, syncRejected, syncError } from './trackingApi.js';
 import Landing from './landing/Landing.jsx';
 import CommandPalette from './CommandPalette.jsx';
 import { Ambient, CableHero, Count, PageHeading, Robot, RouteContext, SyncToast, Ticker, TruckScene, Wipe, useFx } from './theme/PortalFX.jsx';
@@ -388,6 +389,11 @@ function App() {
         ? `Draft ${request.id} saved to your requests.`
         : `Your purchase request ${request.id} was submitted successfully.`
     );
+    // keep the tracking backend in step (no-op when it is offline)
+    syncCreated(request).then((r) => {
+      const msg = syncError(r);
+      if (msg) notify(`Tracking: ${msg}`);
+    });
   }
 
   function deleteDraft(id) {
@@ -428,6 +434,15 @@ function App() {
     localStorage.setItem('last-desgin-requests', JSON.stringify(nextRequests));
     setRequests(nextRequests);
     notify(`${id} marked as ${status.toLowerCase()}.`);
+    const sync = status === 'Approved' ? syncApproved(id)
+      : ['Rejected', 'Rejected for Change'].includes(status) ? syncRejected(id)
+      : null;
+    if (sync) {
+      sync.then((r) => {
+        const msg = syncError(r);
+        if (msg) notify(`Tracking: ${msg}`);
+      });
+    }
     return true;
   }
 
@@ -465,12 +480,15 @@ function App() {
     );
   }
 
-  function login(next) {
+  function login({ password, ...next }) {
     localStorage.setItem('last-desgin-session', JSON.stringify(next));
     setSession(next);
+    // sign in to the tracking backend too; the role there comes from the account, not the screen
+    signIn(next.email, password || '');
   }
 
   function logout() {
+    signOut();
     localStorage.removeItem('last-desgin-session');
     setSession(null);
     sessionStorage.removeItem('volt-intro');
@@ -1743,7 +1761,7 @@ function RequestTracking({ request, order, quotations, go }) {
         <div className="request-timeline" style={{ marginTop: '24px' }}>
           {STAGES.map((stageName, i) => {
             const remoteStage = remoteTracking && !isDraft ? remoteTracking.timeline[i] : null;
-        const isBlocked = remoteStage ? remoteStage.state === 'rejected' : isRejected && i >= 2;
+            const isBlocked = remoteStage ? remoteStage.state === 'rejected' : isRejected && i >= 2;
             const isDone = remoteStage ? remoteStage.state === 'completed' : !isDraft && !isBlocked && i < currentStageIdx;
             const isCurrent = remoteStage ? remoteStage.state === 'current' : !isDraft && !isBlocked && i === currentStageIdx;
 

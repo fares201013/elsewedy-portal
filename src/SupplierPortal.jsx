@@ -294,7 +294,8 @@ export function RoleGate({ onLogin, initialRole = '', onHome }) {
               onLogin({
                 role,
                 name: role === 'supplier' ? 'Delta Business Supplies' : 'Fares Ahmed',
-                email: email || (role === 'supplier' ? 'supplier@demo.com' : 'fares@elsewedy.com')
+                email: email || (role === 'supplier' ? 'supplier@demo.com' : 'fares@elsewedy.com'),
+                password
               });
             }}
           >

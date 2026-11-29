@@ -1,13 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Reads a request's tracking data from the backend (/api is proxied to port 3001 by Vite).
 // Returns null while loading or when the backend is offline / doesn't know the request,
 // so the page keeps working with its built-in logic in that case.
 export function useRemoteTracking(requestId) {
   const [remote, setRemote] = useState(null);
+  const [version, setVersion] = useState(0);
+  const lastId = useRef(undefined);
+
+  // reload when this request changes on the backend (approve / reject / submit from the portal)
+  useEffect(() => {
+    const onUpdate = (e) => { if (!e.detail?.id || e.detail.id === requestId) setVersion((v) => v + 1); };
+    window.addEventListener('tracking-update', onUpdate);
+    return () => window.removeEventListener('tracking-update', onUpdate);
+  }, [requestId]);
 
   useEffect(() => {
-    setRemote(null);
+    // clear old data only when switching to another request, not on a refresh
+    if (lastId.current !== requestId) { lastId.current = requestId; setRemote(null); }
     if (!requestId) return undefined;
     let cancelled = false;
 
@@ -30,7 +40,7 @@ export function useRemoteTracking(requestId) {
     return () => {
       cancelled = true;
     };
-  }, [requestId]);
+  }, [requestId, version]);
 
   return remote;
 }

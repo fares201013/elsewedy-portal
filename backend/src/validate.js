@@ -1,5 +1,4 @@
 import { HttpError } from './errors.js';
-import { ROLES } from './stages.js';
 
 const fail = (details) => {
   throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid request data', details);
@@ -23,9 +22,11 @@ export function parseCreate(body) {
     errors.push({ field: 'department', message: 'department is required (max 100 characters)' });
   }
 
-  const requester = cleanString(body.requester);
-  if (!requester || requester.length > 100) {
-    errors.push({ field: 'requester', message: 'requester is required (max 100 characters)' });
+  // the requester is the signed-in employee, so it is not read from the body
+  let id = null;
+  if (body.id !== undefined && body.id !== null) {
+    id = typeof body.id === 'string' ? body.id.trim().toUpperCase() : '';
+    if (!/^PR-\d{4}-\d{1,6}$/.test(id)) errors.push({ field: 'id', message: 'id must look like PR-2026-1234' });
   }
 
   const amount = body.amount;
@@ -43,7 +44,7 @@ export function parseCreate(body) {
   }
 
   if (errors.length) fail(errors);
-  return { title, department, requester, amount, description };
+  return { id, title, department, amount, description };
 }
 
 export function parseAction(body) {
@@ -55,14 +56,7 @@ export function parseAction(body) {
     errors.push({ field: 'action', message: 'action must be one of: submit, approve, advance, reject, resubmit' });
   }
 
-  const actor = cleanString(body.actor);
-  if (!actor || actor.length > 100) {
-    errors.push({ field: 'actor', message: 'actor is required (max 100 characters)' });
-  }
-
-  if (!ROLES.includes(body.role)) {
-    errors.push({ field: 'role', message: `role must be one of: ${ROLES.join(', ')}` });
-  }
+  // actor and role are not read from the body: they come from the signed-in user's token
 
   let comment = '';
   if (body.comment !== undefined && body.comment !== null) {
@@ -86,5 +80,5 @@ export function parseAction(body) {
   }
 
   if (errors.length) fail(errors);
-  return { action, actor, role: body.role, comment, expectedStage };
+  return { action, comment, expectedStage };
 }

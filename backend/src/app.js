@@ -2,6 +2,7 @@ import { HttpError } from './errors.js';
 import { parseCreate, parseAction } from './validate.js';
 import { newRequest, applyAction, summarize, buildTimeline } from './workflow.js';
 import { STAGES, ROLES, STATUSES } from './stages.js';
+import { createAuth } from './auth.js';
 
 const MAX_BODY = 1024 * 1024;
 const REQUEST_ID = /^PR-\d{4}-\d{1,6}$/;
@@ -41,7 +42,7 @@ function intParam(value, fallback, min, max) {
   return n;
 }
 
-export function createApp(store, { corsOrigin = '*', now = () => new Date().toISOString() } = {}) {
+export function createApp(store, { corsOrigin = '*', now = () => new Date().toISOString(), auth = createAuth() } = {}) {
   const getOr404 = (rawId) => {
     const id = rawId.toUpperCase();
     if (!REQUEST_ID.test(id)) throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid request id format');
@@ -52,6 +53,14 @@ export function createApp(store, { corsOrigin = '*', now = () => new Date().toIS
 
   const routes = [
     ['GET', /^\/api\/health$/, () => ({ status: 200, body: { status: 'ok', time: now() } })],
+
+    // Sign in: returns a token. Send it as "Authorization: Bearer <token>" on every POST.
+    ['POST', /^\/api\/auth\/login$/, async ({ req }) => {
+      const body = await readJson(req);
+      return { status: 200, body: { data: auth.login(body?.email, body?.password) } };
+    }],
+
+    ['GET', /^\/api\/auth\/me$/, ({ req }) => ({ status: 200, body: { data: auth.userFrom(req) } })],
 
     ['GET', /^\/api\/meta$/, () => ({
       status: 200,
@@ -98,8 +107,12 @@ export function createApp(store, { corsOrigin = '*', now = () => new Date().toIS
     }],
 
     ['POST', /^\/api\/requests$/, async ({ req }) => {
+      const user = auth.userFrom(req);
+      if (user.role !== 'employee') throw new HttpError(403, 'FORBIDDEN_ROLE', 'Only employees create purchase requests');
       const input = parseCreate(await readJson(req));
-      const { request, entry } = newRequest({ id: store.nextId(), ...input }, now());
+      // The portal sends its own id so both sides talk about the same request.
+      if (input.id && store.get(input.id)) throw new HttpError(409, 'ALREADY_EXISTS', `Request ${input.id} already exists`);
+      const { request, entry } = newRequest({ ...input, id: input.id || store.nextId(), requester: user.name }, now());
       store.insert(request, entry);
       return { status: 201, body: { data: summarize(request) } };
     }],
@@ -137,7 +150,9 @@ export function createApp(store, { corsOrigin = '*', now = () => new Date().toIS
 
     ['POST', /^\/api\/requests\/([^/]+)\/actions$/, async ({ req, params }) => {
       const current = getOr404(params[0]);
-      const input = parseAction(await readJson(req));
+      const user = auth.userFrom(req);
+      // who is acting always comes from the token, never from the body
+      const input = { ...parseAction(await readJson(req)), actor: user.name, role: user.role };
       const { request, entry } = applyAction(current, input, now());
       store.update(request, entry);
       const history = store.history(request.id);
@@ -161,7 +176,7 @@ export function createApp(store, { corsOrigin = '*', now = () => new Date().toIS
         'Content-Type': 'application/json; charset=utf-8',
         'Access-Control-Allow-Origin': corsOrigin,
         'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
         'Cache-Control': 'no-store',
       });
       res.end(payload);

@@ -1,6 +1,6 @@
 // The 10 lifecycle stages of a purchase request. Titles and texts match the
 // Request Tracking page in the frontend.
-export const ROLES = ['employee', 'department_head', 'procurement_officer', 'logistics'];
+export const ROLES = ['employee', 'department_head', 'procurement_officer', 'supplier', 'logistics'];
 
 export const STATUSES = ['Draft', 'Under Review', 'Approved', 'Rejected for Change', 'Completed'];
 
@@ -61,7 +61,7 @@ export const STAGES = [
   },
   {
     number: 7, key: 'order_fulfillment', title: 'Order Fulfillment',
-    role: 'procurement_officer', party: 'Supplier', nextStep: 'Confirm dispatch',
+    role: 'supplier', party: 'Supplier', nextStep: 'Confirm dispatch',
     text: {
       completed: 'Order fulfilled and dispatched by the supplier.',
       current: 'Supplier is fulfilling the order.',
