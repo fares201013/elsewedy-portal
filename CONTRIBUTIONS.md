@@ -34,7 +34,12 @@ Commits: `e40da6a` → `7cb7860`, `f16aa9a`
 
 ## Hanin · `Hanin1251`
 
-_To be added when her branch is merged._
+**Database design** (pull request #2, commit `7f44f3c`)
+- `database/schema.sql`: PostgreSQL schema with 12 tables (users, roles, departments, suppliers, purchase requests and their items, approvals, quotations and their items, purchase orders, tracking history), keys, constraints, indexes and seed data for the 5 roles and the 10 stages
+- `docs/database-design.md`: the design decisions and every relationship explained, with an ERD
+- `docs/diagram.png`: the ERD as an image
+- Aligned with the roles and stages of the tracking backend (`backend/src/stages.js`)
+- Follow-up: let a request be approved again at the same stage after it is resubmitted, and let a supplier send a revised quotation (two UNIQUE constraints)
 
 ## Jannat · `jannatsamy6-star`
 
