@@ -1,0 +1,228 @@
+/* Sparky ⚡ — the tiny copper guide */
+.sp {
+  position: fixed; left: 0; top: 0; z-index: 8990;
+  width: 44px; height: 54px;
+  transition: transform .85s cubic-bezier(.34, 1.4, .5, 1);
+  will-change: transform;
+  pointer-events: none;
+}
+.sp-drop { transition: transform 1.6s cubic-bezier(.3, 1.55, .5, 1); }
+.sp-flying { transition: transform .85s cubic-bezier(.5, -0.35, .3, 1.35); }
+.sp-held { transition: none; }
+
+.sp-body {
+  position: relative; display: block; width: 44px; height: 54px; padding: 0;
+  border: 0; background: none; cursor: grab; pointer-events: auto; touch-action: none;
+  filter: drop-shadow(0 7px 10px rgba(168, 61, 20, .38));
+  animation: sp-bob 2.6s ease-in-out infinite;
+  transform-origin: 50% 92%;
+  -webkit-tap-highlight-color: transparent;
+}
+.sp-held .sp-body { cursor: grabbing; animation: sp-dangle .5s ease-in-out infinite alternate; }
+.sp-body:focus-visible { outline: 2px solid var(--vx-cu, #f08a4b); outline-offset: 4px; border-radius: 14px; }
+.sp-svg { display: block; overflow: visible; transition: transform .5s cubic-bezier(.34, 1.4, .5, 1); }
+
+/* leans toward what he points at */
+.sp-face-left .sp-svg { transform: rotate(-7deg); }
+.sp-face-right .sp-svg { transform: rotate(7deg); }
+.sp-face-down .sp-svg { transform: rotate(9deg) translateY(2px); }
+.sp-face-up .sp-svg { transform: rotate(-4deg) translateY(-2px); }
+
+/* face bits */
+.sp-iris { transform: translate(var(--px, 0), var(--py, 0)); transition: transform .12s linear; }
+.sp-eye { transform-box: fill-box; transform-origin: center; animation: sp-blink 4.8s infinite; }
+.sp-side-eye .sp-iris { transform: translate(2px, .6px); }
+.sp-heart-eyes { transform-box: fill-box; transform-origin: center; animation: sp-beat .6s ease-in-out infinite; }
+.sp-dizzy-eyes path { transform-box: fill-box; transform-origin: center; animation: sp-spin .8s linear infinite; }
+.sp-cheek { opacity: .5; transition: opacity .3s; }
+.sp-m-shy .sp-cheek, .sp-m-love .sp-cheek { opacity: .95; }
+.sp-rage { opacity: 0; transition: opacity .5s; mix-blend-mode: multiply; }
+.sp-m-angry .sp-rage { opacity: .55; }
+.sp-m-angry .sp-cheek { opacity: .9; }
+.sp-vein { transform-box: fill-box; transform-origin: center; animation: sp-beat .5s ease-in-out infinite; }
+.sp-tail { transform-box: fill-box; transform-origin: 0 0; animation: sp-tail 1.4s ease-in-out infinite; }
+.sp-arm { transform-box: fill-box; transform-origin: 50% 15%; }
+.sp-foot { transform-box: fill-box; transform-origin: 50% 100%; }
+.sp-prongs { transform-box: fill-box; transform-origin: 50% 100%; }
+.sp-steam { opacity: 0; }
+.sp-m-angry .sp-steam circle { animation: sp-steam 1.1s ease-out infinite; }
+.sp-m-angry .sp-steam circle + circle { animation-delay: .35s; }
+.sp-m-angry .sp-arm-l { transform: rotate(35deg) translate(1px, 2px); }
+.sp-m-angry .sp-arm-r { transform: rotate(-35deg) translate(-1px, 2px); }
+.sp-m-angry .sp-body { animation: sp-fume .35s ease-in-out infinite alternate; }
+
+/* the cable he drops in on */
+.sp-cable {
+  position: fixed; top: 0; z-index: 8989; width: 3px; border-radius: 0 0 2px 2px;
+  background: linear-gradient(180deg, rgba(168, 61, 20, 0), #a83d14 30%, #c8622a);
+  transition: height 1.6s cubic-bezier(.3, 1.55, .5, 1);
+  pointer-events: none;
+}
+.sp-drop .sp-body { animation: sp-swing 1.8s ease-in-out; }
+
+/* pointer ring around the target */
+.sp-ring {
+  position: fixed; left: 0; top: 0; z-index: 8988; pointer-events: none;
+  border-radius: 16px;
+  border: 2px solid var(--vx-cu, #f08a4b);
+  box-shadow: 0 0 0 4px var(--vx-cu-soft, rgba(240, 138, 75, .14)), 0 0 24px rgba(240, 138, 75, .35);
+  animation: sp-ring 1.8s ease-in-out infinite;
+  transition: transform .5s cubic-bezier(.34, 1.3, .5, 1), width .4s, height .4s;
+}
+
+/* ⋯ menu handle: shows on hover / focus (always on touch screens) */
+.sp-more {
+  position: absolute; right: -14px; top: -4px; width: 20px; height: 20px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--vx-line2, rgba(255, 232, 210, .17));
+  background: var(--vx-panel-solid, #16130f); color: var(--vx-ink, #f6eee4);
+  font: 700 12px/1 var(--vx-sans, system-ui, sans-serif); cursor: pointer; pointer-events: auto;
+  opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.34, 1.6, .5, 1);
+}
+.sp:hover .sp-more, .sp-more:focus-visible, .sp-more[aria-expanded="true"] { opacity: 1; transform: none; }
+@media (hover: none) { .sp-more { opacity: .85; transform: none; } }
+
+/* speech bubble */
+.sp-bubble {
+  position: fixed; z-index: 8991; width: max-content; max-width: 240px;
+  padding: 9px 13px; border-radius: 14px;
+  background: var(--vx-panel-solid, #16130f); color: var(--vx-ink, #f6eee4);
+  border: 1px solid var(--vx-line2, rgba(255, 232, 210, .17));
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, .55);
+  font: 600 12.5px/1.45 var(--vx-sans, system-ui, sans-serif);
+  animation: sp-pop .38s cubic-bezier(.34, 1.6, .5, 1);
+  transform-origin: var(--tip, 50%) 100%;
+}
+.sp-below { transform-origin: var(--tip, 50%) 0; }
+.sp-bubble::after {
+  content: ""; position: absolute; left: calc(var(--tip, 50%) - 6px); width: 10px; height: 10px;
+  background: inherit; border: inherit; border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+.sp-above::after { bottom: -6px; }
+.sp-below::after { top: -6px; transform: rotate(-135deg); }
+.sp-say { display: block; animation: sp-type .45s ease-out both; }
+.sp-k-yell { border-color: #ff4d4d; color: #ff4d4d; font-size: 14px; font-weight: 800; animation: sp-pop .3s cubic-bezier(.34, 1.6, .5, 1), sp-shout .4s .3s ease-in-out 2; }
+.sp-k-cheer { border-color: var(--vx-ok, #6ee7a8); }
+.sp-menu { display: flex; flex-direction: column; gap: 6px; min-width: 160px; }
+.sp-menu span { color: var(--vx-mute, #a99a8b); font-size: 11.5px; }
+.sp-menu small { color: var(--vx-dim, #73665a); font-size: 10.5px; font-weight: 500; }
+.sp-menu button {
+  border: 1px solid var(--vx-line2, rgba(255, 232, 210, .17)); border-radius: 10px;
+  background: var(--vx-panel2, rgba(255, 240, 225, .06)); color: inherit;
+  padding: 6px 10px; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .2s, color .2s;
+}
+.sp-menu button:hover, .sp-menu button:focus-visible { border-color: var(--vx-cu, #f08a4b); color: var(--vx-cu, #f08a4b); outline: none; }
+
+/* hearts, confetti, bolts */
+.sp-bits { position: absolute; left: 50%; top: 18px; width: 0; height: 0; pointer-events: none; }
+.sp-bit { position: absolute; left: 0; top: 0; font-style: normal; font-size: 12px; line-height: 1; animation: sp-fly 1.2s cubic-bezier(.2, .8, .3, 1) both; }
+.sp-bit-heart { color: #ff4d6d; }
+.sp-bit-bolt { color: #ffd84a; font-size: 14px; text-shadow: 0 0 6px #5ce1e9; }
+.sp-bit-confetti { width: 6px; height: 9px; border-radius: 2px; background: var(--vx-cu, #f08a4b); }
+.sp-bit-confetti:nth-child(3n) { background: #5ce1e9; }
+.sp-bit-confetti:nth-child(3n+1) { background: #ffd84a; }
+.sp-bit-confetti:nth-child(4n) { background: #ff6f9a; }
+
+/* tricks */
+.sp-t-squish .sp-body { animation: sp-squish .6s cubic-bezier(.3, 1.6, .5, 1); }
+.sp-t-spin .sp-body { animation: sp-spin-once .9s cubic-bezier(.5, 0, .3, 1); }
+.sp-t-boop .sp-body { animation: sp-boop .5s cubic-bezier(.3, 1.8, .5, 1); }
+.sp-t-hop .sp-body { animation: sp-hop .65s cubic-bezier(.3, 1.6, .5, 1); }
+.sp-t-backflip .sp-body { animation: sp-backflip 1.05s cubic-bezier(.5, 0, .3, 1); }
+.sp-t-dance .sp-body { animation: sp-dance 1.3s ease-in-out; }
+.sp-t-wiggle .sp-body { animation: sp-wiggle .9s ease-in-out; }
+.sp-t-look .sp-iris { animation: sp-look 1.3s ease-in-out; }
+.sp-t-zip .sp-prongs { animation: sp-zap .9s ease-in-out; }
+.sp-t-wave .sp-arm-r { animation: sp-wave .35s ease-in-out 3 alternate; }
+.sp-t-cheer .sp-arm-l { animation: sp-cheer-l .3s ease-in-out 4 alternate; }
+.sp-t-cheer .sp-arm-r { animation: sp-cheer-r .3s ease-in-out 4 alternate; }
+.sp-t-cheer .sp-body { animation: sp-hop .6s cubic-bezier(.3, 1.6, .5, 1) 2; }
+.sp-t-tap .sp-foot-r { animation: sp-tap .3s ease-in-out infinite alternate; }
+.sp-t-tap .sp-arm-l { transform: rotate(40deg) translate(2px, 1px); }
+.sp-t-stomp .sp-body { animation: sp-stomp .3s ease-in-out 4 alternate; }
+.sp-t-stomp .sp-foot-l { animation: sp-tap .15s ease-in-out 8 alternate; }
+.sp-t-stomp .sp-foot-r { animation: sp-tap .15s .075s ease-in-out 8 alternate; }
+.sp-t-shake .sp-body { animation: sp-shake .12s linear 8; }
+.sp-t-charge .sp-body { animation: sp-charge 1.3s ease-in forwards; }
+.sp-t-charge .sp-svg { filter: drop-shadow(0 0 6px #5ce1e9); }
+.sp-t-zap .sp-body { animation: sp-zapjolt .9s ease-out; }
+.sp-t-zap .sp-svg { filter: brightness(1.5) drop-shadow(0 0 10px #5ce1e9); }
+.sp-bonk .sp-body { animation: sp-squish .35s cubic-bezier(.3, 1.6, .5, 1); }
+
+/* reactions */
+.sp-t-party .sp-body { animation: sp-party 1.8s ease-in-out; }
+.sp-t-party .sp-arm-l { animation: sp-cheer-l .25s ease-in-out 7 alternate; }
+.sp-t-party .sp-arm-r { animation: sp-cheer-r .25s .12s ease-in-out 7 alternate; }
+.sp-t-sob .sp-body { animation: sp-sob .5s ease-in-out 5; }
+.sp-tear { transform-box: fill-box; transform-origin: 50% 0; animation: sp-tear 1s ease-in infinite; }
+.sp-tear + .sp-tear { animation-delay: .5s; }
+.sp-wobble { transform-box: fill-box; transform-origin: center; animation: sp-shake .3s linear infinite; }
+.sp-t-pat .sp-arm-r { animation: sp-pat .35s ease-in-out 6 alternate; }
+.sp-t-knock .sp-arm-r { animation: sp-knock .18s ease-in-out 6 alternate; }
+.sp-t-knock .sp-body { animation: sp-shake .18s linear 3; }
+.sp-t-nod .sp-svg { animation: sp-nod .5s ease-in-out; }
+.sp-t-puff .sp-body { animation: sp-puff 1.5s ease-out forwards; }
+.sp-m-puff .sp-cheek { opacity: 1; transform-box: fill-box; transform-origin: center; transform: scale(1.5); }
+.sp-bell-ring { animation: sp-bell .12s ease-in-out 8 alternate; transform-origin: 50% 10%; }
+
+/* hidden: pulled up by his tail cable, upside down; only his prong tips peek from the top edge */
+.sp-hidden {
+  position: fixed; top: 0; z-index: 8990; width: 44px; height: 18px; padding: 0;
+  border: 0; background: none; cursor: pointer; overflow: visible;
+}
+.sp-hidden-body {
+  position: absolute; left: 0; top: 0; display: block;
+  transform: translateY(-46px); /* only the prong tips show */
+  transition: transform .45s cubic-bezier(.34, 1.6, .5, 1);
+  animation: sp-hide-in .55s cubic-bezier(.6, -0.3, .7, .2) both;
+}
+.sp-hidden-body .sp-svg { transform: rotate(180deg); }
+.sp-hidden:hover .sp-hidden-body, .sp-hidden:focus-visible .sp-hidden-body { transform: translateY(-34px); }
+.sp-hidden:focus-visible { outline: none; }
+
+@keyframes sp-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes sp-dangle { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
+@keyframes sp-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+@keyframes sp-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+@keyframes sp-spin { to { transform: rotate(360deg); } }
+@keyframes sp-tail { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(14deg); } }
+@keyframes sp-steam { 0% { opacity: 0; transform: translateY(4px) scale(.4); } 40% { opacity: .9; } 100% { opacity: 0; transform: translateY(-9px) scale(1.4); } }
+@keyframes sp-fume { from { transform: translateY(0) scale(1); } to { transform: translateY(-1px) scale(1.04, .97); } }
+@keyframes sp-ring { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes sp-pop { from { opacity: 0; transform: scale(.6) translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes sp-type { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+@keyframes sp-shout { 0%, 100% { transform: none; } 25% { transform: translateX(-3px) rotate(-1deg); } 75% { transform: translateX(3px) rotate(1deg); } }
+@keyframes sp-swing { 0% { transform: rotate(-18deg); } 35% { transform: rotate(14deg); } 65% { transform: rotate(-8deg); } 100% { transform: rotate(0); } }
+@keyframes sp-fly { 0% { opacity: 0; transform: translate(-50%, 0) scale(.4) rotate(0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(var(--dy) - 20px)) scale(1) rotate(var(--r)); } }
+@keyframes sp-squish { 0% { transform: scale(1.25, .75); } 45% { transform: scale(.88, 1.14); } 100% { transform: none; } }
+@keyframes sp-spin-once { to { transform: rotate(360deg); } }
+@keyframes sp-boop { 0% { transform: scale(.82); } 60% { transform: scale(1.12); } 100% { transform: none; } }
+@keyframes sp-hop { 0% { transform: scale(1.15, .8); } 45% { transform: translateY(-16px) scale(.92, 1.1); } 100% { transform: none; } }
+@keyframes sp-backflip { 0% { transform: none; } 15% { transform: scale(1.2, .8); } 55% { transform: translateY(-34px) rotate(-360deg); } 85% { transform: translateY(0) rotate(-360deg) scale(1.15, .85); } 100% { transform: rotate(-360deg); } }
+@keyframes sp-dance { 0%, 100% { transform: none; } 15% { transform: translateX(-5px) rotate(-12deg); } 30% { transform: translateX(5px) rotate(12deg); } 45% { transform: translateX(-5px) rotate(-12deg) translateY(-4px); } 60% { transform: translateX(5px) rotate(12deg); } 80% { transform: scale(1.1); } }
+@keyframes sp-wiggle { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-14deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-8deg); } 80% { transform: rotate(5deg); } }
+@keyframes sp-look { 0%, 100% { transform: translate(0, 0); } 25%, 40% { transform: translate(-2.2px, 0); } 60%, 75% { transform: translate(2.2px, 0); } }
+@keyframes sp-zap { 0%, 100% { filter: none; } 30%, 60% { filter: brightness(1.8) drop-shadow(0 0 4px #5ce1e9); } }
+@keyframes sp-wave { from { transform: rotate(0); } to { transform: rotate(-150deg) translate(-2px, -2px); } }
+@keyframes sp-cheer-l { from { transform: rotate(0); } to { transform: rotate(150deg); } }
+@keyframes sp-cheer-r { from { transform: rotate(0); } to { transform: rotate(-150deg); } }
+@keyframes sp-tap { from { transform: rotate(0); } to { transform: rotate(-22deg) translateY(-1.5px); } }
+@keyframes sp-stomp { from { transform: translateY(0) scale(1); } to { transform: translateY(-5px) scale(1.06, .95); } }
+@keyframes sp-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px) rotate(-4deg); } 75% { transform: translateX(3px) rotate(4deg); } }
+@keyframes sp-charge { 0% { transform: none; } 20% { transform: translateX(-1px); } 40% { transform: translateX(1.5px) scale(1.03); } 60% { transform: translateX(-2px) scale(1.06); } 80% { transform: translateX(2.5px) scale(1.1); } 100% { transform: translateX(-3px) scale(1.14); } }
+@keyframes sp-zapjolt { 0% { transform: scale(1.3); } 20% { transform: scale(.9) rotate(-8deg); } 40% { transform: scale(1.1) rotate(6deg); } 100% { transform: none; } }
+@keyframes sp-party { 0%, 100% { transform: none; } 10% { transform: translateY(-14px) rotate(-14deg); } 20% { transform: translateY(0) scale(1.12, .9); } 30% { transform: translateY(-14px) rotate(14deg); } 40% { transform: translateY(0) scale(1.12, .9); } 55% { transform: translateY(-22px) rotate(-360deg); } 70% { transform: translateY(0) rotate(-360deg) scale(1.1, .9); } 85% { transform: translateX(-4px) rotate(-370deg); } }
+@keyframes sp-sob { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(1.5px) scale(1.03, .96); } }
+@keyframes sp-tear { 0% { opacity: 0; transform: translateY(-2px) scale(.5); } 25% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(12px) scale(.8); } }
+@keyframes sp-pat { from { transform: rotate(0); } to { transform: rotate(-120deg) translate(-2px, -1px); } }
+@keyframes sp-knock { from { transform: rotate(-60deg); } to { transform: rotate(-140deg); } }
+@keyframes sp-nod { 0%, 100% { transform: rotate(-7deg); } 40% { transform: rotate(-7deg) translateY(2px) scaleY(.94); } }
+@keyframes sp-puff { 0% { transform: scale(1); } 70% { transform: scale(1.16, 1.1); } 100% { transform: scale(1.2, 1.12); } }
+@keyframes sp-bell { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
+@keyframes sp-hide-in { from { transform: translateY(60px); } to { transform: translateY(-46px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp, .sp-drop, .sp-flying, .sp-ring, .sp-cable, .sp-hidden-body { transition: none; }
+  .sp *, .sp-ring, .sp-bubble, .sp-say, .sp-hidden-body { animation: none !important; }
+}
+@media print { .sp, .sp-bubble, .sp-ring, .sp-hidden, .sp-cable { display: none !important; } }

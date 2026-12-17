@@ -1,3 +1,17 @@
+import Notifications from './notify/Notifications.jsx';
+import { signIn } from './db.js';
+import QuotePdf from './ai/QuotePdf.jsx';
+import Pip from './fun/Pip.jsx';
+import { callAI } from './ai/aiClient.js';
+
+// Every quotation field must be filled and the PDF attached before it can be submitted.
+const QUOTE_FIELDS = [
+  ['product', 'Product'], ['brand', 'Brand'], ['model', 'Model'], ['quantity', 'Quantity'], ['unit', 'Unit'],
+  ['unitPrice', 'Unit price'], ['total', 'Total'], ['currency', 'Currency'], ['delivery', 'Delivery'],
+  ['warranty', 'Warranty'], ['payment', 'Payment terms'], ['validity', 'Validity'], ['conditions', 'Conditions'],
+  ['specs', 'Specifications'], ['notes', 'Notes'], ['filePath', 'Quotation PDF'],
+];
+const missingQuoteFields = (q) => QUOTE_FIELDS.filter(([k]) => String(q?.[k] ?? '').trim() === '').map(([, label]) => label);
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './theme/supplier-base.css';
 import CommandPalette from './CommandPalette.jsx';
@@ -81,6 +95,7 @@ const DEFAULT_SUPPLIER_REQUESTS = [
   }
 ];
 
+const isOrderDone = (o) => ['Received / Completed', 'Completed'].includes(o?.status);
 const ORDER_LIFECYCLE_STAGES = [
   'Purchase Order Issued',
   'Awaiting Supplier Confirmation',
@@ -220,6 +235,8 @@ export function RoleGate({ onLogin, initialRole = '', onHome }) {
   const [role, setRole] = useState(initialRole);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [gateTheme, setGateTheme] = useState(() => localStorage.getItem('volt-theme') || 'light');
 
   useEffect(() => {
@@ -279,24 +296,28 @@ export function RoleGate({ onLogin, initialRole = '', onHome }) {
                   <Icon name="users" size={24} />
                 </div>
                 <strong>Supplier Portal</strong>
-                <small>Explore procurement opportunities, build quotations with AI, track quotation reviews, and manage PO deliveries.</small>
+                <small>Explore procurement opportunities, prepare quotations, track quotation reviews, and manage PO deliveries.</small>
                 <b className="role-link">Access Supplier Portal →</b>
               </button>
             </div>
 
-            <p className="data-boundary-note">Development prototype · account selection and records are stored locally in this browser. Sign-in is not verified by a server.</p>
+            <p className="data-boundary-note">Secured by Supabase · accounts, records and the audit log live in a PostgreSQL database with role-based access.</p>
           </div>
         ) : (
           <form
             className="gate-panel gate-login card"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              onLogin({
-                role,
-                name: role === 'supplier' ? 'Delta Business Supplies' : 'Fares Ahmed',
-                email: email || (role === 'supplier' ? 'supplier@demo.com' : 'fares@elsewedy.com'),
-                password
-              });
+              if (busy) return;
+              setBusy(true);
+              setAuthError('');
+              const result = await signIn(email, password, role);
+              setBusy(false);
+              if (result.error) {
+                setAuthError(result.error);
+                return;
+              }
+              onLogin(result.session);
             }}
           >
             <button type="button" className="back-link" onClick={() => setRole('')}>
@@ -304,7 +325,7 @@ export function RoleGate({ onLogin, initialRole = '', onHome }) {
             </button>
             <p className="eyebrow">{role === 'supplier' ? 'SUPPLIER WORKSPACE' : 'EMPLOYEE WORKSPACE'}</p>
             <h1>Sign in</h1>
-            <p>Enter your {role === 'supplier' ? 'supplier' : 'employee'} account details to continue. This development prototype checks required fields locally and does not verify credentials with a server.</p>
+            <p>Enter your {role === 'supplier' ? 'supplier' : 'employee'} account details to continue.</p>
 
             <label className="field">
               <span>Email address <i>*</i></span>
@@ -322,18 +343,37 @@ export function RoleGate({ onLogin, initialRole = '', onHome }) {
               <input
                 required
                 type="password"
-                minLength="3"
+                minLength="6"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter demo password"
+                onChange={(e) => { setPassword(e.target.value); setAuthError(''); }}
+                placeholder="Enter your password"
+                autoComplete="current-password"
               />
             </label>
 
+            {authError && <p className="auth-error" role="alert">{authError}</p>}
+
             <div className="form-actions" style={{ marginTop: '16px' }}>
-              <Button type="submit" icon="arrow">Sign In →</Button>
+              <Button type="submit" icon="arrow">{busy ? 'Signing in…' : 'Sign In →'}</Button>
             </div>
 
-            <p className="auth-local-note">Use a valid email and password to open the selected workspace. Logging out returns you here to choose another role.</p>
+            <div className="demo-accounts">
+              <span>Demo accounts</span>
+              {(role === 'supplier'
+                ? ['supplier@demo.com', 'sales@nilecables.com', 'offers@cairoindustrial.com']
+                : ['fares@elsewedy.com', 'manager@elsewedy.com']
+              ).map((demo) => (
+                <button
+                  key={demo}
+                  type="button"
+                  className="demo-account"
+                  onClick={() => { setEmail(demo); setPassword('Nexora2026!'); setAuthError(''); }}
+                >
+                  {demo}
+                </button>
+              ))}
+              <small>Password for all demo accounts: Nexora2026!</small>
+            </div>
           </form>
         )}
       </div>
@@ -399,7 +439,7 @@ export default function SupplierPortal({
     transitionTimer.current = window.setTimeout(() => {
       if (page === 'supplier-request-details' || page === 'supplier-request-tracking') {
         if (extraId) setSelectedRequestId(extraId);
-      } else if (page === 'order-details' || page === 'order-tracking') {
+      } else if (page === 'order-details' || page === 'order-tracking' || page === 'completed-orders') {
         if (extraId) setSelectedOrderId(extraId);
       }
       setActive(page);
@@ -452,6 +492,9 @@ export default function SupplierPortal({
     () => orders.filter((o) => o.supplierEmail === session?.email),
     [orders, session?.email]
   );
+  // finished orders leave the working lists and live on their own page
+  const openOrders = useMemo(() => myOrders.filter((o) => !isOrderDone(o)), [myOrders]);
+  const finishedOrders = useMemo(() => myOrders.filter(isOrderDone), [myOrders]);
 
   const pendingQuotesCount = myQuotations.filter((q) => ['Submitted', 'Revision Requested'].includes(q.status)).length;
   const activeOrdersCount = myOrders.filter((o) => o.status !== 'Received / Completed').length;
@@ -509,6 +552,12 @@ export default function SupplierPortal({
   }
 
   function handleSubmitQuotation(finalQuote) {
+    const missing = missingQuoteFields(finalQuote);
+    if (missing.length) {
+      notify(`Fill in every field and upload the PDF first. Missing: ${missing.join(', ')}.`);
+      go('ai-assistant', finalQuote.requestId);
+      return;
+    }
     const total = Number(finalQuote.total) || (Number(finalQuote.quantity) || 1) * (Number(finalQuote.unitPrice) || 0);
     const quoteId = `QT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const now = new Date().toISOString();
@@ -523,10 +572,11 @@ export default function SupplierPortal({
       supplierContact: company.contact,
       supplierPhone: company.phone,
       submittedAt: now,
-      status: 'Submitted',
+      status: 'AI Screening',
       feedback: '',
       history: [
-        { status: 'Submitted', at: now, by: `${company.name} · Supplier` }
+        { status: 'Submitted', at: now, by: `${company.name} · Supplier` },
+        { status: 'AI Screening', at: now, by: 'Volt AI · checking the offer against the request' }
       ]
     };
 
@@ -535,8 +585,18 @@ export default function SupplierPortal({
     setQuotations(nextQuotes);
     setQuoteDraft(null);
     localStorage.removeItem('supplier-active-draft');
-    notify(`Quotation ${quoteId} submitted successfully for review.`);
+    notify(`Quotation ${quoteId} submitted. Volt is checking it against the request…`);
     go('supplier-request-tracking', finalQuote.requestId);
+    // Volt screens the offer on the server: a match is approved, a mismatch rejected, the rest goes to the admin.
+    window.setTimeout(() => {
+      callAI({ action: 'screen_quote', quotationId: quoteId })
+        .then(({ status }) => notify(status === 'Rejected'
+          ? `Volt rejected ${quoteId}: the offer does not match the request. See the reasons in My Quotations.`
+          : status === 'Approved by AI'
+            ? `Volt approved ${quoteId}: it matches the request and is now with the Elsewedy employee.`
+            : `${quoteId} needs a manual review and is now with the Elsewedy admin.`))
+        .catch((err) => notify(`Volt could not check ${quoteId} yet: ${err.message}`));
+    }, 1200);
   }
 
   // Update operational order status (Supplier cannot mark complete!)
@@ -549,7 +609,9 @@ export default function SupplierPortal({
       return;
     }
 
-    const currentIdx = ORDER_LIFECYCLE_STAGES.indexOf(order.status);
+    const currentIdx = isOrderDone(order)
+    ? ORDER_LIFECYCLE_STAGES.indexOf('Completed')
+    : ORDER_LIFECYCLE_STAGES.indexOf(order.status);
     const targetIdx = ORDER_LIFECYCLE_STAGES.indexOf(targetStatus);
 
     if (targetIdx <= currentIdx) {
@@ -584,10 +646,11 @@ export default function SupplierPortal({
     ['dashboard', 'Dashboard', 'home'],
     ['available-requests', 'Available Requests', 'file'],
     ['supplier-request-tracking', 'Request Tracking', 'track'],
-    ['ai-assistant', 'AI Quotation Assistant', 'spark'],
+    ['ai-assistant', 'Prepare Quotation', 'spark'],
     ['my-quotations', 'My Quotations', 'list'],
     ['my-orders', 'My Orders', 'check'],
     ['order-tracking', 'Order Tracking', 'truck'],
+    ['completed-orders', 'Completed Orders', 'check'],
     ['messages', 'Activity & Alerts', 'bell'],
     ['company-profile', 'Company Profile', 'settings'],
     ['settings', 'Settings', 'settings'],
@@ -707,46 +770,7 @@ export default function SupplierPortal({
                 <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
               </button>
 
-              <div className="notice-wrap">
-                <button
-                  className="icon-button"
-                  onClick={() => setNoticeOpen((open) => !open)}
-                  aria-label="Notifications"
-                >
-                  <Icon name="bell" size={18} />
-                  {notificationsCount > 0 && <i>{notificationsCount}</i>}
-                </button>
-
-                {noticeOpen && (
-                  <div className="notice-popover" role="status">
-                    <strong>Supplier Activity &amp; Alerts</strong>
-                    {myQuotations.slice(0, 3).map((q) => (
-                      <p key={q.id}>
-                        <span className={`dot ${q.status === 'Accepted' ? 'green' : q.status === 'Rejected' ? 'red' : 'orange'}`} />
-                        Quotation {q.id} · {q.status}
-                      </p>
-                    ))}
-                    {myOrders.slice(0, 3).map((o) => (
-                      <p key={o.id}>
-                        <span className="dot blue" />
-                        Order {o.id} · {o.status}
-                      </p>
-                    ))}
-                    {myQuotations.length === 0 && myOrders.length === 0 && (
-                      <p>No procurement updates yet.</p>
-                    )}
-                    <button
-                      className="text-button"
-                      onClick={() => {
-                        setNoticeOpen(false);
-                        go('messages');
-                      }}
-                    >
-                      View all activity <Icon name="arrow" size={14} />
-                    </button>
-                  </div>
-                )}
-              </div>
+              <Notifications go={go} Icon={Icon} pageMap={{ opportunities: 'available-requests', quotations: 'my-quotations', orders: 'my-orders' }} />
 
               <div className="account-wrap">
                 <button className="avatar avatar-small avatar-supplier" onClick={() => setAccountOpen((open) => !open)} aria-label="Open supplier account menu" aria-expanded={accountOpen} title={company.name}>{companyInitials}</button>
@@ -809,6 +833,11 @@ export default function SupplierPortal({
                   onSaveDraft={handleSaveDraft}
                   onReview={(draft) => {
                     setQuoteDraft(draft);
+                    const missing = missingQuoteFields(draft);
+                    if (missing.length) {
+                      notify(`Fill in every field and upload the PDF first. Missing: ${missing.join(', ')}.`);
+                      return;
+                    }
                     go('review-quotation');
                   }}
                   go={go}
@@ -837,7 +866,16 @@ export default function SupplierPortal({
 
               {active === 'my-orders' && (
                 <MyOrdersPage
-                  orders={myOrders}
+                  orders={openOrders}
+                  completedCount={finishedOrders.length}
+                  go={go}
+                />
+              )}
+
+              {active === 'completed-orders' && (
+                <MyOrdersPage
+                  orders={finishedOrders}
+                  completed
                   go={go}
                 />
               )}
@@ -853,7 +891,7 @@ export default function SupplierPortal({
 
               {active === 'order-tracking' && (
                 <OrderTrackingPage
-                  orders={myOrders}
+                  orders={openOrders}
                   selectedId={selectedOrderId}
                   onTransition={handleOrderTransition}
                   go={go}
@@ -888,6 +926,7 @@ export default function SupplierPortal({
         </main>
       </div>
 
+      <Pip role="supplier" active={active} />
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
@@ -902,8 +941,8 @@ function SupplierDashboard({ company, requests, quotations, orders, go, startQuo
   const acceptedQuotes = quotations.filter((q) => q.status === 'Accepted');
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const detail = {'dashboard':'Business overview','available-requests':'Find new opportunities','supplier-request-tracking':'Follow bid milestones','ai-assistant':'Build a quotation draft','my-quotations':'Review submitted offers','my-orders':'Manage issued purchase orders','order-tracking':'Follow delivery milestones','messages':'Recent activity and alerts','company-profile':'Company information','settings':'Portal preferences','help':'Guides and support'};
-  const SUP_IMG = { 'supplier-request-tracking': 'container', 'ai-assistant': 'cable-section', 'my-quotations': 'coins', 'my-orders': 'parcel', 'order-tracking': 'truck', messages: 'pylon', 'company-profile': 'factory', settings: 'drum', help: 'clipboard' };
+  const detail = {'dashboard':'Business overview','available-requests':'Find new opportunities','supplier-request-tracking':'Follow bid milestones','ai-assistant':'Fill in your quotation','my-quotations':'Review submitted offers','my-orders':'Manage issued purchase orders','order-tracking':'Follow delivery milestones','completed-orders':'Delivered & closed orders','messages':'Recent activity and alerts','company-profile':'Company information','settings':'Portal preferences','help':'Guides and support'};
+  const SUP_IMG = { 'supplier-request-tracking': 'container', 'ai-assistant': 'cable-section', 'my-quotations': 'coins', 'my-orders': 'parcel', 'order-tracking': 'truck', 'completed-orders': 'parcel', messages: 'pylon', 'company-profile': 'factory', settings: 'drum', help: 'clipboard' };
   const bidSteps = ['Published', 'Viewed', 'Preparing', 'Submitted', 'Reviewing', 'Revision', 'Decision', 'PO issued'];
   const reach = orders.length ? 7 : acceptedQuotes.length ? 6 : quotations.length ? 3 : requests.length ? 0 : -1;
   const images = ['./assets/cables/drum.webp', './assets/cables/parcel.webp', './assets/cables/container.webp'];
@@ -1246,10 +1285,7 @@ function SupplierRequestDetailsPage({ request, quotations, orders, go, startQuot
                 <p className="body-copy">You have not submitted a quotation for this request yet.</p>
                 <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
                   <Button onClick={() => startQuotation(request)} icon="spark">
-                    Prepare with AI Assistant
-                  </Button>
-                  <Button variant="secondary" onClick={() => startQuotation(request)}>
-                    Prepare Manually
+                    Prepare Quotation
                   </Button>
                 </div>
               </div>
@@ -1296,8 +1332,8 @@ function SupplierRequestTrackingPage({ requests, selectedId, quotations, orders,
   let currentStageIndex = 0; // Request Published
   if (quote) {
     if (quote.status === 'Draft') currentStageIndex = 2; // Quotation in Preparation
-    else if (quote.status === 'Submitted') currentStageIndex = 3; // Quotation Submitted
-    else if (quote.status === 'Under Review') currentStageIndex = 4; // Employee Reviewing
+    else if (['Submitted', 'AI Screening'].includes(quote.status)) currentStageIndex = 3; // Quotation Submitted
+    else if (['Under Review', 'On Hold', 'Approved by Admin', 'Approved by AI'].includes(quote.status)) currentStageIndex = 4; // Elsewedy reviewing
     else if (quote.status === 'Revision Requested') currentStageIndex = 5; // Revision Requested
     else if (quote.status === 'Accepted') currentStageIndex = 6; // Accepted
     else if (quote.status === 'Rejected') currentStageIndex = 6; // Rejected
@@ -1311,7 +1347,7 @@ function SupplierRequestTrackingPage({ requests, selectedId, quotations, orders,
     'Supplier accessed and reviewed the tender documentation.',
     'Quotation draft is being compiled with commercial and technical terms.',
     quote ? `Quotation ${quote.id} formally submitted on ${new Date(quote.submittedAt).toLocaleDateString()}.` : 'Quotation has not been submitted yet.',
-    quote?.status === 'Under Review' ? 'Elsewedy procurement committee is actively evaluating the quotation.' : 'Pending quotation review by procurement.',
+    quote?.status === 'Approved by AI' ? 'Volt AI approved your quotation because it matches the request. Waiting for the employee to issue the purchase order.' : quote?.status === 'Approved by Admin' ? 'The admin approved your quotation. Waiting for the employee to issue the purchase order.' : quote?.status === 'On Hold' ? 'The admin put your quotation on hold for further review.' : quote?.status === 'Submitted' ? 'Waiting for the Elsewedy admin to review your quotation.' : 'Pending quotation review by procurement.',
     quote?.status === 'Revision Requested' ? `Procurement feedback: ${quote.feedback || 'Please update delivery timeline.'}` : 'No revision requested at this time.',
     quote?.status === 'Accepted' ? 'Quotation accepted by procurement committee.' : quote?.status === 'Rejected' ? 'Quotation was declined.' : 'Awaiting committee decision.',
     order ? `Official Purchase Order ${order.id} issued.` : 'Purchase Order is issued strictly upon quotation acceptance.'
@@ -1372,6 +1408,24 @@ function SupplierRequestTrackingPage({ requests, selectedId, quotations, orders,
         <p className="data-boundary-note">
           No quotation has been submitted for this request yet. Submit your commercial offer before the deadline ({request.deadline}) to enter the review process.
         </p>
+      )}
+
+      {quote?.status === 'AI Screening' && (
+        <div className="data-boundary-note" style={{ borderLeftColor: '#536d96' }}>
+          <strong>Volt is checking your quotation</strong> against the request requirements. If it matches, Volt approves it and it goes straight to the Elsewedy employee.
+        </div>
+      )}
+
+      {quote?.status === 'Approved by AI' && (
+        <div className="data-boundary-note" style={{ borderLeftColor: '#1f8a5b' }}>
+          <strong>Approved by Volt AI:</strong> your offer matches the request. The Elsewedy employee will now decide and issue the purchase order.
+        </div>
+      )}
+
+      {quote?.status === 'Rejected' && quote?.feedback && (
+        <div className="data-boundary-note" style={{ borderLeftColor: '#c7111c' }}>
+          <strong>{quote.rejectedBy === 'Volt AI' ? 'Rejected by Volt AI:' : 'Rejected:'}</strong> {quote.feedback}
+        </div>
       )}
 
       {quote?.status === 'Revision Requested' && (
@@ -1444,16 +1498,9 @@ function SupplierRequestTrackingPage({ requests, selectedId, quotations, orders,
 }
 
 /* =========================================================================
-   PAGE 5: AI QUOTATION ASSISTANT
+   PAGE 5: PREPARE QUOTATION (the supplier fills it in; the PDF is required)
    ========================================================================= */
 function AiQuotationAssistantPage({ request, draft, onSaveDraft, onReview, go }) {
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      text: `Hello! I am your Elsewedy Smart Quotation Assistant. Describe your commercial offer for ${request?.id || 'this request'} in plain English (e.g., "12 chairs at 4,500 EGP each with 10 days delivery and 2 years warranty"). I will populate the quotation fields accurately.`
-    }
-  ]);
-  const [userInput, setUserInput] = useState('');
   const [form, setForm] = useState(() => draft || {
     requestId: request?.id || 'PR-2026-1047',
     requestTitle: request?.title || 'Commercial Tender',
@@ -1489,73 +1536,12 @@ function AiQuotationAssistantPage({ request, draft, onSaveDraft, onReview, go })
     });
   };
 
-  function parseInput(text = userInput) {
-    const t = text.trim();
-    if (!t) return;
-
-    setMessages((m) => [...m, { role: 'user', text: t }]);
-    setUserInput('');
-
-    let updated = { ...form };
-    const missing = [];
-
-    // Parse currency
-    const currMatch = t.match(/\b(USD|EUR|EGP|GBP)\b/i);
-    if (currMatch) updated.currency = currMatch[1].toUpperCase();
-
-    // Parse quantity
-    const qtyMatch = t.match(/(\d+)\s*(?:pieces?|units?|chairs?|laptops?|items?|switches?|connectors?)/i);
-    if (qtyMatch) updated.quantity = Number(qtyMatch[1]);
-
-    // Parse price
-    const unitPriceMatch = t.match(/(?:unit price|each|per unit|per piece|unit of)\s*(?:of|is|:)?\s*([\d,]+(?:\.\d+)?)/i);
-    const totalPriceMatch = t.match(/(?:total|overall|sum of|amount of)\s*(?:price of|is|:)?\s*([\d,]+(?:\.\d+)?)/i);
-
-    if (unitPriceMatch) {
-      const p = Number(unitPriceMatch[1].replace(/,/g, ''));
-      updated.unitPrice = String(p);
-      updated.total = String(p * (Number(updated.quantity) || 1));
-    } else if (totalPriceMatch) {
-      const tot = Number(totalPriceMatch[1].replace(/,/g, ''));
-      updated.total = String(tot);
-      if (Number(updated.quantity) > 0) {
-        updated.unitPrice = (tot / Number(updated.quantity)).toFixed(2);
-      }
-    } else {
-      const generalNum = t.match(/(?:at|for|costing|price)\s*([\d,]+(?:\.\d+)?)/i);
-      if (generalNum) {
-        const p = Number(generalNum[1].replace(/,/g, ''));
-        updated.unitPrice = String(p);
-        updated.total = String(p * (Number(updated.quantity) || 1));
-      }
-    }
-
-    // Parse delivery
-    const deliveryMatch = t.match(/(\d+)\s*(?:days?|weeks?|months?)\s*(?:delivery|lead time)?/i);
-    if (deliveryMatch) updated.delivery = `${deliveryMatch[1]} days lead time`;
-
-    // Parse warranty
-    const warrantyMatch = t.match(/(\d+)\s*(?:years?|months?)\s*warranty/i);
-    if (warrantyMatch) updated.warranty = `${warrantyMatch[1]} Year Warranty`;
-
-    if (!updated.unitPrice && !updated.total) missing.push('Price (unit or total)');
-    if (!updated.delivery) missing.push('Delivery lead time');
-
-    setForm(updated);
-
-    const reply = missing.length > 0
-      ? `I updated your quotation details. Please clarify or specify: ${missing.join(', ')}.`
-      : `Quotation parameters parsed successfully. Total calculated at ${money(updated.total, updated.currency)}. You can edit any field before reviewing.`;
-
-    setMessages((m) => [...m, { role: 'assistant', text: reply }]);
-  }
-
   return (
     <>
       <PageHeading
-        title="AI Quotation Assistant"
+        title="Prepare Quotation"
         subtitle={`Preparing formal commercial offer for ${request?.id || form.requestId} — ${request?.title || form.requestTitle}.`}
-        eyebrow="INTELLIGENT OFFER BUILDER"
+        eyebrow="COMMERCIAL OFFER"
         action={
           <div style={{ display: 'flex', gap: '8px' }}>
             <Button variant="secondary" onClick={() => go('supplier-request-details', request?.id)}>
@@ -1571,49 +1557,9 @@ function AiQuotationAssistantPage({ request, draft, onSaveDraft, onReview, go })
         }
       />
 
-      <div className="assistant-layout">
-        {/* Chat / Natural Language side */}
-        <Card className="chat-card supplier-chat-card">
-          <div className="chat-messages" aria-live="polite">
-            {messages.map((m, i) => (
-              <div key={i} className={`chat-message ${m.role}`}>
-                <span className="chat-avatar">{m.role === 'assistant' ? 'AI' : 'YOU'}</span>
-                <p>{m.text}</p>
-              </div>
-            ))}
-          </div>
+      <QuotePdf request={request} form={form} onApply={(patch) => setForm((curr) => ({ ...curr, ...patch }))} />
 
-          <div className="suggestion-row">
-            {[
-              `Supply 12 units at 4,800 EGP each, delivery 10 days`,
-              `Total price 140,000 EGP with 3-year warranty`,
-              `Unit price 1,800 EGP, delivery in 14 days, Net 30`
-            ].map((s) => (
-              <button key={s} type="button" onClick={() => parseInput(s)}>
-                {s}
-              </button>
-            ))}
-          </div>
-
-          <form
-            className="chat-compose"
-            onSubmit={(e) => {
-              e.preventDefault();
-              parseInput();
-            }}
-          >
-            <input
-              value={userInput}
-              onChange={(e) => setUserInput(e.target.value)}
-              placeholder="Type quotation details (pricing, delivery, warranty)..."
-            />
-            <Button type="submit" icon="arrow" />
-          </form>
-          <small className="inline-note">
-            Deterministic local parser · values are strictly extracted from your input.
-          </small>
-        </Card>
-
+      <div className="quote-form-only">
         {/* Structured Form */}
         <Card className="quote-form-card">
           <h2>Itemized Quotation Fields</h2>
@@ -1908,38 +1854,50 @@ function MyQuotationsPage({ quotations, requests, orders, go }) {
 /* =========================================================================
    PAGE 8: MY ORDERS (SECTION 6 REQUIREMENT)
    ========================================================================= */
-function MyOrdersPage({ orders, go }) {
+function MyOrdersPage({ orders, go, completed = false, completedCount = 0 }) {
   return (
     <>
       <PageHeading
-        title="My Purchase Orders"
-        subtitle="Official purchase orders issued after commercial quotation acceptance. Operational tracking is managed here."
-        eyebrow="PURCHASE ORDERS"
-        action={
-          <Button variant="secondary" onClick={() => go('order-tracking')} icon="track">
-            Open Shipment Tracker
+        title={completed ? 'Completed Orders' : 'My Purchase Orders'}
+        subtitle={completed
+          ? 'Orders Elsewedy has received and verified. They are closed and kept here for your records.'
+          : 'Official purchase orders issued after commercial quotation acceptance. Operational tracking is managed here.'}
+        eyebrow={completed ? 'CLOSED ORDERS' : 'PURCHASE ORDERS'}
+        action={completed ? (
+          <Button variant="secondary" onClick={() => go('my-orders')} icon="list">
+            Open orders
           </Button>
-        }
+        ) : (
+          <Button variant="secondary" onClick={() => go(completedCount ? 'completed-orders' : 'order-tracking')} icon={completedCount ? 'check' : 'track'}>
+            {completedCount ? `Completed orders (${completedCount})` : 'Open Shipment Tracker'}
+          </Button>
+        )}
       />
 
       <section className="supplier-fulfillment">
-        <div className="supplier-ledger-heading"><span>FULFILLMENT QUEUE</span><strong>{orders.length} purchase orders</strong></div>
+        <div className="supplier-ledger-heading"><span>{completed ? 'CLOSED & VERIFIED' : 'FULFILLMENT QUEUE'}</span><strong>{orders.length} purchase orders</strong></div>
         <div className="supplier-fulfillment-list">
           {orders.map((o) => <article className="supplier-fulfillment-order" key={o.id}>
             <div className="fulfillment-order-id"><span>OFFICIAL PURCHASE ORDER</span><strong>{o.id}</strong><small>{o.expectedDelivery || 'Delivery date scheduled'}</small></div>
             <div className="fulfillment-order-body"><div className="fulfillment-order-heading"><div><h2>{o.product}</h2><p>Tender {o.requestId} <i>·</i> Quotation {o.quotationId}</p></div><StatusPill status={o.status} /></div>
               <div className="fulfillment-order-facts"><span>Quantity <b>{o.quantity} units</b></span><span>Approved value <b>{money(o.total, o.currency)}</b></span></div>
-              <div className="fulfillment-order-actions"><Button variant="outline" onClick={() => go('order-details', o.id)}>Order details</Button><Button variant="primary" onClick={() => go('order-tracking', o.id)}>Track shipment</Button></div>
+              <div className="fulfillment-order-actions"><Button variant="outline" onClick={() => go('order-details', o.id)}>Order details</Button>{completed ? <span className="order-closed-note">✓ Received by Elsewedy{o.receiptConfirmedAt ? ` · ${new Date(o.receiptConfirmedAt).toLocaleDateString('en-GB')}` : ''}</span> : <Button variant="primary" onClick={() => go('order-tracking', o.id)}>Track shipment</Button>}</div>
             </div>
           </article>)}
         </div>
-        {orders.length === 0 && (
+        {orders.length === 0 && (completed ? (
             <div className="empty-state">
-              <h2>No official purchase orders yet</h2>
-              <p>Official purchase orders are generated automatically when procurement accepts your quotation.</p>
-              <Button onClick={() => go('available-requests')}>View Available Requests</Button>
+              <h2>No completed orders yet</h2>
+              <p>Once Elsewedy confirms receipt of a delivery, the order is closed and moves here.</p>
+              <Button onClick={() => go('my-orders')}>View open orders</Button>
             </div>
-          )}
+          ) : (
+            <div className="empty-state">
+              <h2>No open purchase orders</h2>
+              <p>{completedCount ? 'All your orders are delivered and closed. Nice work.' : 'Official purchase orders are generated automatically when procurement accepts your quotation.'}</p>
+              <Button onClick={() => go(completedCount ? 'completed-orders' : 'available-requests')}>{completedCount ? 'View completed orders' : 'View Available Requests'}</Button>
+            </div>
+          ))}
       </section>
     </>
   );
@@ -1955,16 +1913,18 @@ function OrderDetailsPage({ order, requests, quotations, go }) {
   return (
     <>
       <div className="request-detail-actions">
-        <button className="back-link" onClick={() => go('my-orders')}>
-          ← Back to My Orders
+        <button className="back-link" onClick={() => go(isOrderDone(order) ? 'completed-orders' : 'my-orders')}>
+          ← Back to {isOrderDone(order) ? 'Completed Orders' : 'My Orders'}
         </button>
         <div style={{ display: 'flex', gap: '8px' }}>
           <Button variant="secondary" onClick={() => window.print()} icon="print">
             Print PO
           </Button>
-          <Button onClick={() => go('order-tracking', order.id)} icon="track">
-            Track Order Shipment →
-          </Button>
+          {!isOrderDone(order) && (
+            <Button onClick={() => go('order-tracking', order.id)} icon="track">
+              Track Order Shipment →
+            </Button>
+          )}
         </div>
       </div>
 
@@ -2014,11 +1974,13 @@ function OrderDetailsPage({ order, requests, quotations, go }) {
             ]}
           />
 
-          <div style={{ marginTop: '16px', display: 'flex', gap: '8px' }}>
-            <Button onClick={() => go('order-tracking', order.id)} icon="track">
-              Update Operational Status
-            </Button>
-          </div>
+          {!isOrderDone(order) && (
+            <div style={{ marginTop: '16px', display: 'flex', gap: '8px' }}>
+              <Button onClick={() => go('order-tracking', order.id)} icon="track">
+                Update Operational Status
+              </Button>
+            </div>
+          )}
         </Card>
       </div>
     </>
@@ -2043,6 +2005,8 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
   const [packageCount, setPackageCount] = useState('');
   const [notes, setNotes] = useState('');
   const [docName, setDocName] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [tried, setTried] = useState(false);
 
   const order = orders.find((o) => o.id === currentId) || orders[0];
 
@@ -2060,22 +2024,70 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
 
   // Supplier can advance through stages up to 'Delivered' (index 9)
   // Stages 10 & 11 ('Awaiting Employee Receipt Confirmation', 'Completed') are restricted to employee!
-  const availableNextStages = ORDER_LIFECYCLE_STAGES.slice(currentIdx + 1, 10);
+  const availableNextStages = isOrderDone(order) ? [] : ORDER_LIFECYCLE_STAGES.slice(currentIdx + 1, 10);
+
+  // Every status needs its key details before it can be published (notes stay optional)
+  const today = new Date().toISOString().slice(0, 10);
+  const EVENT_DATE_LABEL = {
+    'In Preparation': 'Preparation start date',
+    'Packaging in Progress': 'Packaging start date',
+    'Ready for Shipment': 'Ready for pickup date',
+    'In Transit': 'Estimated arrival date',
+  };
+  function validate() {
+    const errors = {};
+    const qty = Number(order?.quantity) || 0;
+    if (targetStatus === 'Confirmed') {
+      if (!expectedDate) errors.expectedDate = 'Choose the expected delivery date.';
+      else if (expectedDate < today) errors.expectedDate = 'The expected delivery date cannot be in the past.';
+    }
+    if (EVENT_DATE_LABEL[targetStatus]) {
+      if (!eventDate) errors.eventDate = `Choose the ${EVENT_DATE_LABEL[targetStatus].toLowerCase()}.`;
+      else if (targetStatus === 'In Transit' ? eventDate < today : eventDate > today) {
+        errors.eventDate = targetStatus === 'In Transit' ? 'The arrival date cannot be in the past.' : 'This date cannot be in the future.';
+      }
+    }
+    if (targetStatus === 'Packaged') {
+      if (!(Number(packageCount) >= 1)) errors.packageCount = 'Enter how many packages / pallets (at least 1).';
+    }
+    if (targetStatus === 'Shipped') {
+      if (!carrier.trim()) errors.carrier = 'Enter the carrier name.';
+      if (trackingNumber.trim().length < 4) errors.trackingNumber = 'Enter the tracking / waybill number.';
+      if (!shippingDate) errors.shippingDate = 'Choose the dispatch date.';
+      else if (shippingDate > today) errors.shippingDate = 'The dispatch date cannot be in the future.';
+    }
+    if (targetStatus === 'Delivered') {
+      const dq = Number(deliveredQuantity);
+      if (!(dq >= 1)) errors.deliveredQuantity = 'Enter the delivered quantity.';
+      else if (qty && dq > qty) errors.deliveredQuantity = `Cannot be more than the ordered ${qty}.`;
+      if (!deliveryDate) errors.deliveryDate = 'Choose the delivery date.';
+      else if (deliveryDate > today) errors.deliveryDate = 'The delivery date cannot be in the future.';
+      else if (order?.shippingDate && deliveryDate < order.shippingDate) errors.deliveryDate = 'Delivery cannot be before the dispatch date.';
+      if (docName.trim().length < 3) errors.docName = 'Enter the proof of delivery (POD) document name.';
+    }
+    return errors;
+  }
+  const errors = order ? validate() : {};
+  const hasErrors = Object.keys(errors).length > 0;
+  const fieldError = (k) => (tried && errors[k] ? <small className="field-error" role="alert">{errors[k]}</small> : null);
 
   function executeUpdate() {
     if (!targetStatus) return;
+    setTried(true);
+    if (hasErrors) return;
 
     let payload = { notes };
+    if (EVENT_DATE_LABEL[targetStatus]) payload[targetStatus === 'In Transit' ? 'estimatedArrival' : 'eventDate'] = eventDate;
     if (targetStatus === 'Confirmed' && expectedDate) {
       payload.expectedDelivery = expectedDate;
     } else if (targetStatus === 'Packaged' && packageCount) {
       payload.packageCount = Number(packageCount);
     } else if (targetStatus === 'Shipped') {
       payload.carrier = carrier;
-      payload.trackingNumber = trackingNumber || `TRK-EG-${Date.now().toString().slice(-6)}`;
+      payload.trackingNumber = trackingNumber.trim();
       payload.shippingDate = shippingDate;
     } else if (targetStatus === 'Delivered') {
-      payload.deliveredQuantity = deliveredQuantity || order.quantity;
+      payload.deliveredQuantity = Number(deliveredQuantity);
       payload.deliveryDate = deliveryDate;
       payload.deliveryDocument = docName;
       // When supplier marks Delivered, order moves to stage awaiting employee receipt confirmation!
@@ -2086,6 +2098,8 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
     setModalOpen(false);
     setTargetStatus('');
     setNotes('');
+    setEventDate('');
+    setTried(false);
   }
 
   return (
@@ -2103,6 +2117,7 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
               <Button
                 onClick={() => {
                   setTargetStatus(availableNextStages[0]);
+                  setTried(false);
                   setModalOpen(true);
                 }}
                 icon="arrow"
@@ -2159,6 +2174,7 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                 value={targetStatus}
                 onChange={(e) => {
                   setTargetStatus(e.target.value);
+                  setTried(false);
                   if (e.target.value) setModalOpen(true);
                 }}
                 style={{ minWidth: '220px' }}
@@ -2247,21 +2263,42 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                   type="date"
                   value={expectedDate}
                   onChange={(e) => setExpectedDate(e.target.value)}
+                  min={today}
                   required
+                  aria-invalid={Boolean(tried && errors.expectedDate)}
                 />
+                {fieldError('expectedDate')}
+              </label>
+            )}
+
+            {EVENT_DATE_LABEL[targetStatus] && (
+              <label className="field">
+                <span>{EVENT_DATE_LABEL[targetStatus]} <i>*</i></span>
+                <input
+                  type="date"
+                  value={eventDate}
+                  onChange={(e) => setEventDate(e.target.value)}
+                  {...(targetStatus === 'In Transit' ? { min: today } : { max: today })}
+                  required
+                  aria-invalid={Boolean(tried && errors.eventDate)}
+                />
+                {fieldError('eventDate')}
               </label>
             )}
 
             {targetStatus === 'Packaged' && (
               <label className="field">
-                <span>Total Packages / Pallets</span>
+                <span>Total Packages / Pallets <i>*</i></span>
                 <input
                   type="number"
                   min="1"
                   value={packageCount}
                   onChange={(e) => setPackageCount(e.target.value)}
                   placeholder="e.g. 4 crates"
+                  required
+                  aria-invalid={Boolean(tried && errors.packageCount)}
                 />
+                {fieldError('packageCount')}
               </label>
             )}
 
@@ -2274,7 +2311,9 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                     onChange={(e) => setCarrier(e.target.value)}
                     placeholder="Carrier Name"
                     required
+                    aria-invalid={Boolean(tried && errors.carrier)}
                   />
+                  {fieldError('carrier')}
                 </label>
                 <label className="field">
                   <span>Tracking / Waybill Number <i>*</i></span>
@@ -2283,7 +2322,9 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                     onChange={(e) => setTrackingNumber(e.target.value)}
                     placeholder="e.g. TRK-EG-948201"
                     required
+                    aria-invalid={Boolean(tried && errors.trackingNumber)}
                   />
+                  {fieldError('trackingNumber')}
                 </label>
                 <label className="field">
                   <span>Dispatch Date <i>*</i></span>
@@ -2291,8 +2332,11 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                     type="date"
                     value={shippingDate}
                     onChange={(e) => setShippingDate(e.target.value)}
+                    max={today}
                     required
+                    aria-invalid={Boolean(tried && errors.shippingDate)}
                   />
+                  {fieldError('shippingDate')}
                 </label>
               </>
             )}
@@ -2300,13 +2344,18 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
             {targetStatus === 'Delivered' && (
               <>
                 <label className="field">
-                  <span>Delivered Quantity</span>
+                  <span>Delivered Quantity <i>*</i></span>
                   <input
                     type="number"
+                    min="1"
+                    max={order.quantity || undefined}
                     value={deliveredQuantity}
                     onChange={(e) => setDeliveredQuantity(e.target.value)}
                     placeholder={String(order.quantity)}
+                    required
+                    aria-invalid={Boolean(tried && errors.deliveredQuantity)}
                   />
+                  {fieldError('deliveredQuantity')}
                 </label>
                 <label className="field">
                   <span>Actual Delivery Date <i>*</i></span>
@@ -2314,22 +2363,28 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
                     type="date"
                     value={deliveryDate}
                     onChange={(e) => setDeliveryDate(e.target.value)}
+                    max={today}
                     required
+                    aria-invalid={Boolean(tried && errors.deliveryDate)}
                   />
+                  {fieldError('deliveryDate')}
                 </label>
                 <label className="field">
-                  <span>Proof of Delivery Document / POD</span>
+                  <span>Proof of Delivery Document / POD <i>*</i></span>
                   <input
                     value={docName}
                     onChange={(e) => setDocName(e.target.value)}
                     placeholder="e.g. POD_Signed_Receipt_9482.pdf"
+                    required
+                    aria-invalid={Boolean(tried && errors.docName)}
                   />
+                  {fieldError('docName')}
                 </label>
               </>
             )}
 
             <label className="field">
-              <span>Operational Notes &amp; Comments</span>
+              <span>Operational Notes &amp; Comments <small style={{ fontWeight: 400, opacity: 0.7 }}>(optional)</small></span>
               <textarea
                 rows="2"
                 value={notes}
@@ -2342,6 +2397,7 @@ function OrderTrackingPage({ orders, selectedId, onTransition, go }) {
               <Button variant="secondary" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>
+              {tried && hasErrors && <p className="form-error" role="alert">Fill in the required details above to publish this update.</p>}
               <Button onClick={executeUpdate} icon="arrow">
                 Save &amp; Publish Update
               </Button>

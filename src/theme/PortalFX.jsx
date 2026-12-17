@@ -307,6 +307,8 @@ const ART = {
   'request-tracking': { kind: 'truck' },
   approvals: { img: IMG('clipboard') },
   reports: { img: IMG('pylon') },
+  'audit-log': { img: IMG('clipboard') },
+  'completed-orders': { img: IMG('parcel') },
   analytics: { img: IMG('coins') },
   'ai-assistant': { kind: 'robot' },
   'profile-settings': { img: IMG('factory'), cls: 'wide' },

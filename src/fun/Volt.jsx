@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './fun.css';
+import VoltChat from './VoltChat.jsx';
+import useHeyVolt, { chime } from './useHeyVolt.js';
 
 /*
   Volt, the little robot who lives on the edge of the screen.
@@ -77,6 +79,27 @@ export default function Volt() {
   const [mood, setMood] = useState('idle');   // idle | happy | dance | sad | shock
   const [bubble, setBubble] = useState('');
   const [onLanding, setOnLanding] = useState(() => document.body.classList.contains('lx-body'));
+  const [chatOpen, setChatOpen] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const [voiceAsk, setVoiceAsk] = useState(null); // { text, id } from "Hey Volt"
+  const [voicePartial, setVoicePartial] = useState('');
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
+  const wake = useHeyVolt({
+    onWake: () => {
+      if (document.body.classList.contains('lx-body')) return;
+      chime();
+      setBubble('');
+      setChatOpen(true);
+    },
+    onPartial: setVoicePartial,
+    isOpen: () => chatOpenRef.current,
+    onCommand: (text) => {
+      if (document.body.classList.contains('lx-body')) return;
+      setChatOpen(true);
+      setVoiceAsk({ text, id: Date.now() });
+    },
+  });
   const eyes = useRef(null);
   const self = useRef(null);
   const timers = useRef({});
@@ -195,10 +218,23 @@ export default function Volt() {
 
   if (onLanding) return null;
 
+  const shownMode = chatOpen ? 'out' : mode;
+  const shownMood = chatOpen ? (thinking ? 'thinking' : 'happy') : mood;
+  const toggleChat = () => {
+    clear('back');
+    setBubble('');
+    if (modeRef.current === 'sleep' || modeRef.current === 'flee') setMode('peek');
+    setChatOpen((o) => !o);
+  };
+
   return (
-    <div className={`volt volt-${mode} volt-m-${mood}`} aria-live="polite">
-      {bubble && (mode === 'out') && <div className="volt-bubble" key={bubble}>{bubble}</div>}
-      <button type="button" className="volt-bot" ref={self} onClick={poke} aria-label="Volt, your robot buddy">
+    <>
+    <VoltChat open={chatOpen} onClose={() => setChatOpen(false)} onThinking={setThinking} wake={wake} voiceAsk={voiceAsk} voicePartial={voicePartial} />
+    <div className={`volt volt-${shownMode} volt-m-${shownMood} ${chatOpen ? 'volt-chatting' : ''}`} aria-live="polite">
+      {bubble && !chatOpen && (mode === 'out') && <div className="volt-bubble" key={bubble}>{bubble}</div>}
+      {!chatOpen && <span className="volt-chat-hint" aria-hidden="true">{wake.enabled ? '🎙' : '💬'}</span>}
+      {!chatOpen && wake.state === 'awake' && <div className="volt-bubble" key="awake">I&apos;m listening… 👂</div>}
+      <button type="button" className="volt-bot" ref={self} onClick={toggleChat} aria-label={chatOpen ? 'Close Volt chat' : 'Chat with Volt, the AI assistant'} aria-expanded={chatOpen}>
         <svg viewBox="0 0 120 150" aria-hidden="true">
           <line x1="60" y1="16" x2="60" y2="4" className="volt-ant" />
           <circle cx="60" cy="4" r="4" className="volt-bulb" />
@@ -222,5 +258,6 @@ export default function Volt() {
         <span className="volt-z" aria-hidden="true"><i>z</i><i>z</i><i>Z</i></span>
       </button>
     </div>
+    </>
   );
 }

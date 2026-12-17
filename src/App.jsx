@@ -1,7 +1,12 @@
+import { signOut } from './db.js';
+import AuditLog from './AuditLog.jsx';
+import OfferCompare from './ai/OfferCompare.jsx';
+import Pip from './fun/Pip.jsx';
+import DraftRequest from './ai/DraftRequest.jsx';
+import Notifications from './notify/Notifications.jsx';
+import { uploadQuotePdf, openQuotePdf, callAI } from './ai/aiClient.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SupplierPortal, { RoleGate } from './SupplierPortal.jsx';
-import { useRemoteTracking, ApprovalHistory } from './remoteTracking.jsx';
-import { signIn, signOut, syncCreated, syncApproved, syncRejected, syncError } from './trackingApi.js';
 import Landing from './landing/Landing.jsx';
 import CommandPalette from './CommandPalette.jsx';
 import { Ambient, CableHero, Count, PageHeading, Robot, RouteContext, SyncToast, Ticker, TruckScene, Wipe, useFx } from './theme/PortalFX.jsx';
@@ -13,11 +18,13 @@ const NAV = [
   ['track-requests', 'Track Request', 'track'],
   ['approvals', 'Approvals', 'check'],
   ['reports', 'Reports', 'chart'],
+  ['audit-log', 'Audit Log', 'check'],
   ['analytics', 'Analytics', 'chart'],
   ['ai-assistant', 'Smart Assistant', 'spark'],
   ['profile-settings', 'Settings', 'settings'],
   ['supplier-offers', 'Supplier Offers', 'users'],
   ['purchase-orders', 'Purchase Orders', 'track'],
+  ['completed-orders', 'Completed Orders', 'check'],
 ];
 
 const CATEGORIES = ['Electrical Supplies', 'IT Equipment', 'Office Supplies', 'Network Equipment', 'Operations'];
@@ -183,14 +190,14 @@ function Brand() {
   );
 }
 
-function SideNav({ active, go, mobileNav, onLogout }) {
+function SideNav({ active, go, mobileNav, onLogout, items = NAV }) {
   return (
     <aside className={`sidebar ${mobileNav ? 'nav-open' : ''}`}>
       <div className="sidebar-brand">
         <Brand />
       </div>
       <nav className="side-links" aria-label="Main navigation">
-        {NAV.map(([id, label, icon]) => (
+        {items.map(([id, label, icon]) => (
           <button
             key={id}
             className={`nav-link ${active === id ? 'active' : ''}`}
@@ -341,6 +348,15 @@ function App() {
   }
 
   function go(page, id) {
+    const manager = session?.userRole === 'manager';
+    if (page === 'create-request' && manager) {
+      notify('Only employees create purchase requests. As admin you review and approve them.');
+      return;
+    }
+    if (page === 'approvals' && session && !manager) {
+      notify('Only the admin can approve requests. You can follow yours in My Requests.');
+      return;
+    }
     if (page === active && (!id || id === selectedId)) return;
     setMobileNav(false);
     setTransitionPhase('exiting');
@@ -389,11 +405,6 @@ function App() {
         ? `Draft ${request.id} saved to your requests.`
         : `Your purchase request ${request.id} was submitted successfully.`
     );
-    // keep the tracking backend in step (no-op when it is offline)
-    syncCreated(request).then((r) => {
-      const msg = syncError(r);
-      if (msg) notify(`Tracking: ${msg}`);
-    });
   }
 
   function deleteDraft(id) {
@@ -408,6 +419,10 @@ function App() {
   function updateStatus(id, status) {
     const request = requests.find((item) => item.id === id);
     if (!request) return false;
+    if (status !== 'Under Review' && session?.userRole !== 'manager') {
+      notify('Only the admin can approve or reject a request.');
+      return false;
+    }
     if (request.status === status) {
       notify(`${id} is already ${status.toLowerCase()}.`);
       return false;
@@ -426,23 +441,20 @@ function App() {
             ...item,
             status,
             approvalAt: status === 'Approved' ? now : item.approvalAt,
+            visibleToSuppliers: status === 'Approved' ? true : item.visibleToSuppliers,
             updatedAt: now,
-            history: [...(item.history || []), { status, at: now, by: 'Fares Ahmed · Approver' }]
+            history: [
+              ...(item.history || []),
+              { status, at: now, by: `${session?.name || 'Admin'} · Admin` },
+              ...(status === 'Approved' ? [{ status: 'Published to suppliers', at: now, by: 'Automatic after approval' }] : [])
+            ]
           }
         : item
     );
     localStorage.setItem('last-desgin-requests', JSON.stringify(nextRequests));
     setRequests(nextRequests);
-    notify(`${id} marked as ${status.toLowerCase()}.`);
-    const sync = status === 'Approved' ? syncApproved(id)
-      : ['Rejected', 'Rejected for Change'].includes(status) ? syncRejected(id)
-      : null;
-    if (sync) {
-      sync.then((r) => {
-        const msg = syncError(r);
-        if (msg) notify(`Tracking: ${msg}`);
-      });
-    }
+    window.dispatchEvent(new CustomEvent('commerce-update'));
+    notify(status === 'Approved' ? `${id} approved and published to suppliers.` : `${id} marked as ${status.toLowerCase()}.`);
     return true;
   }
 
@@ -480,11 +492,9 @@ function App() {
     );
   }
 
-  function login({ password, ...next }) {
+  function login(next) {
     localStorage.setItem('last-desgin-session', JSON.stringify(next));
     setSession(next);
-    // sign in to the tracking backend too; the role there comes from the account, not the screen
-    signIn(next.email, password || '');
   }
 
   function logout() {
@@ -496,9 +506,26 @@ function App() {
     setGateRole('');
   }
 
+  function saveQuoteAnalysis(id, analysis) {
+    const nextQuotes = quotations.map((q) => (q.id === id ? { ...q, aiAnalysis: analysis } : q));
+    localStorage.setItem('commerce-quotations', JSON.stringify(nextQuotes));
+    setQuotations(nextQuotes);
+  }
+
   function decideQuotation(id, status) {
     const quote = quotations.find((item) => item.id === id);
-    if (!quote || !['Accepted', 'Rejected', 'Revision Requested'].includes(status)) return;
+    if (!quote) return;
+    const manager = session?.userRole === 'manager';
+    const adminMoves = ['Approved by Admin', 'On Hold', 'Rejected', 'Revision Requested'];
+    if (adminMoves.includes(status) && !manager) {
+      notify('Only the admin reviews supplier quotations.');
+      return;
+    }
+    if (status === 'Accepted' && (manager || !['Approved by Admin', 'Approved by AI'].includes(quote.status))) {
+      notify(manager ? 'The employee accepts the quotation and issues the purchase order.' : 'This quotation has to be approved first.');
+      return;
+    }
+    if (!adminMoves.includes(status) && status !== 'Accepted') return;
     const at = new Date().toISOString();
     const nextQuotes = quotations.map((item) =>
       item.id === id
@@ -506,7 +533,7 @@ function App() {
             ...item,
             status,
             feedback: status === 'Revision Requested' ? 'Please review pricing and delivery schedule.' : item.feedback || '',
-            history: [...(item.history || []), { status, at, by: 'Fares Ahmed · Procurement' }]
+            history: [...(item.history || []), { status, at, by: `${session?.name || 'Elsewedy'} · ${manager ? 'Admin' : 'Employee'}` }]
           }
         : item
     );
@@ -536,7 +563,11 @@ function App() {
       setOrders(nextOrders);
     }
     window.dispatchEvent(new CustomEvent('commerce-update'));
-    notify(`Quotation ${id} marked ${status.toLowerCase()}${status === 'Accepted' ? '; Purchase Order issued.' : '.'}`);
+    notify(
+      status === 'Accepted' ? `Quotation ${id} accepted; purchase order issued.`
+        : status === 'Approved by Admin' ? `Quotation ${id} approved. The employee can now accept it.`
+        : `Quotation ${id} marked ${status.toLowerCase()}.`
+    );
   }
 
   // EMPLOYEE RECEIPT CONFIRMATION (EXCLUSIVE EMPLOYEE ACTION - SECTION 6 REQUIREMENT)
@@ -615,7 +646,9 @@ function App() {
     );
   }
 
-  const pendingApprovalCount = requests.filter((r) => r.status === 'Under Review').length;
+  const isManager = session.userRole === 'manager';
+  const navItems = NAV.filter(([id]) => (isManager ? id !== 'create-request' : id !== 'approvals'));
+  const initials = String(session.name || 'EE').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const selectedRequest = requests.find((r) => r.id === selectedId) || requests[0];
   const selectedOrder = orders.find((o) => o.requestId === selectedId);
 
@@ -640,10 +673,10 @@ function App() {
       <CommandPalette items={commands} />
       <SyncToast />
       <div className="portal">
-        <SideNav active={active} go={go} mobileNav={mobileNav} onLogout={logout} />
+        <SideNav active={active} go={go} mobileNav={mobileNav} onLogout={logout} items={navItems} />
         <main className="main-area">
           <header className="topbar">
-            <button className="portal-header-brand" onClick={() => go('dashboard')} aria-label="Return to workspace"><Brand /><span>EMPLOYEE PORTAL</span></button>
+            <button className="portal-header-brand" onClick={() => go('dashboard')} aria-label="Return to workspace"><Brand /><span>{isManager ? 'ADMIN PORTAL' : 'EMPLOYEE PORTAL'}</span></button>
             {active !== 'dashboard' && <button className="workspace-return" onClick={() => go('dashboard')}><span>←</span> ALL DESTINATIONS</button>}
             <button
               className="mobile-menu"
@@ -682,41 +715,10 @@ function App() {
               >
                 <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
               </button>
-              <div className="notice-wrap">
-                <button
-                  className="icon-button"
-                  onClick={() => setNoticeOpen((open) => !open)}
-                  aria-label="Notifications"
-                >
-                  <Icon name="bell" />
-                  {pendingApprovalCount > 0 && <i>{pendingApprovalCount}</i>}
-                </button>
-                {noticeOpen && (
-                  <div className="notice-popover" role="status">
-                    <strong>Notifications</strong>
-                    <p>
-                      <span className="dot red" />
-                      {pendingApprovalCount
-                        ? `${pendingApprovalCount} request${pendingApprovalCount === 1 ? ' is' : 's are'} waiting for approval.`
-                        : 'No requests are waiting for approval.'}
-                    </p>
-                    {pendingApprovalCount > 0 && (
-                      <button
-                        className="text-button"
-                        onClick={() => {
-                          setNoticeOpen(false);
-                          go('approvals');
-                        }}
-                      >
-                        Open approvals <Icon name="arrow" size={14} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              <Notifications go={go} Icon={Icon} />
               <div className="account-wrap">
-                <button className="avatar avatar-small" onClick={() => setAccountOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountOpen}>FA</button>
-                {accountOpen && <div className="account-popover" role="menu"><p className="account-popover-label">SIGNED IN AS</p><strong>Fares Ahmed</strong><small>Employee · fares@elsewedy.com</small><button role="menuitem" onClick={() => { setAccountOpen(false); go('profile-settings'); }}>Profile &amp; settings <Icon name="settings" size={15}/></button><button role="menuitem" className="account-logout" onClick={() => { setAccountOpen(false); logout(); }}>Log out <span>↗</span></button></div>}
+                <button className="avatar avatar-small" onClick={() => setAccountOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountOpen}>{initials}</button>
+                {accountOpen && <div className="account-popover" role="menu"><p className="account-popover-label">SIGNED IN AS</p><strong>{session.name}</strong><small>{isManager ? 'Admin' : 'Employee'} · {session.email}</small><button role="menuitem" onClick={() => { setAccountOpen(false); go('profile-settings'); }}>Profile &amp; settings <Icon name="settings" size={15}/></button><button role="menuitem" className="account-logout" onClick={() => { setAccountOpen(false); logout(); }}>Log out <span>↗</span></button></div>}
               </div>
             </div>
           </header>
@@ -725,7 +727,7 @@ function App() {
           <RouteContext.Provider value={active}>
           <div className="page-content">
             <div key={active} className={`screen-transition ${transitionPhase}`} data-motion-page={active}>
-              {active === 'dashboard' && <Dashboard requests={requests} quotations={quotations} orders={orders} go={go} />}
+              {active === 'dashboard' && <Dashboard isManager={isManager} userName={session.name} requests={requests} quotations={quotations} orders={orders} go={go} />}
 
               {active === 'create-request' && (
                 <CreateRequest
@@ -770,21 +772,25 @@ function App() {
                   go={go}
                   updateStatus={updateStatus}
                   togglePublication={togglePublication}
+                  canApprove={isManager}
                 />
               )}
 
-              {active === 'approvals' && <Approvals requests={requests} go={go} updateStatus={updateStatus} />}
+              {active === 'approvals' && isManager && <Approvals requests={requests} go={go} updateStatus={updateStatus} />}
               {active === 'reports' && <Reports requests={requests} exportCSV={exportCSV} />}
+              {active === 'audit-log' && <AuditLog Card={Card} Button={Button} StatusPill={StatusPill} notify={notify} />}
               {active === 'analytics' && <Analytics requests={requests} go={go} />}
-              {active === 'ai-assistant' && <Assistant requests={requests} quotations={quotations} orders={orders} go={go} />}
+              {active === 'ai-assistant' && <Assistant requests={requests} quotations={quotations} orders={orders} go={go} userName={session.name} />}
               {active === 'profile-settings' && <ProfileSettings notify={notify} />}
-              {active === 'supplier-offers' && <EmployeeOffers quotations={quotations} decide={decideQuotation} />}
-              {active === 'purchase-orders' && <EmployeeOrders orders={orders} confirmReceipt={confirmReceipt} />}
+              {active === 'supplier-offers' && <OfferCompare isManager={isManager} quotations={quotations} requests={requests} decide={decideQuotation} saveAnalysis={saveQuoteAnalysis} money={money} StatusPill={StatusPill} Button={Button} Card={Card} PageHeading={PageHeading} notify={notify} />}
+              {active === 'purchase-orders' && <EmployeeOrders orders={orders.filter((o) => o.status !== 'Received / Completed')} completedCount={orders.filter((o) => o.status === 'Received / Completed').length} confirmReceipt={confirmReceipt} go={go} />}
+              {active === 'completed-orders' && <EmployeeOrders completed orders={orders.filter((o) => o.status === 'Received / Completed')} confirmReceipt={confirmReceipt} go={go} />}
             </div>
           </div>
           </RouteContext.Provider>
         </main>
       </div>
+      <Pip role={isManager ? 'manager' : 'employee'} active={active} />
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
@@ -793,7 +799,7 @@ function App() {
 /* =========================================================================
    DASHBOARD
    ========================================================================= */
-function Dashboard({ requests, quotations = [], orders = [], go }) {
+function Dashboard({ requests, quotations = [], orders = [], go, isManager = false, userName = '' }) {
   const live = requests.filter((r) => r.status !== 'Draft');
   const pending = requests.filter((r) => r.status === 'Under Review').length;
   const approved = requests.filter((r) => r.status === 'Approved').length;
@@ -814,7 +820,7 @@ function Dashboard({ requests, quotations = [], orders = [], go }) {
     ['Received', completed],
   ];
   const reach = flow.reduce((last, [, n], i) => (n > 0 ? i : last), 0);
-  const tiles = [
+  const allTiles = [
     ['create-request', 'Create request', 'file', 'Raise a new purchase need in minutes', 'xl', './assets/cables/cable-strands.webp'],
     ['approvals', 'Approvals', 'check', `${pending} waiting for a decision`, 'tall', './assets/cables/clipboard.webp'],
     ['supplier-offers', 'Supplier offers', 'users', `${quotations.length} quotations to compare`, 'wide', './assets/cables/container.webp'],
@@ -826,24 +832,30 @@ function Dashboard({ requests, quotations = [], orders = [], go }) {
     ['ai-assistant', 'Smart assistant', 'spark', 'Ask about any request', '', './assets/cables/cable-section.webp'],
     ['profile-settings', 'Settings', 'settings', 'Account and preferences', '', './assets/cables/factory.webp'],
   ];
+  const tiles = allTiles
+    .filter(([id]) => (isManager ? id !== 'create-request' : id !== 'approvals'))
+    .map((t) => (isManager && t[0] === 'approvals' ? [t[0], t[1], t[2], t[3], 'xl', t[5]] : t));
+  const firstName = String(userName || 'there').split(/\s+/)[0];
 
   return (
     <section className="vx-dash">
       <header className="vx-hero">
         <div className="vx-hero-copy">
-          <p className="vx-eyebrow"><i className="vx-live" /> {today} · Employee workspace</p>
-          <h1 className="vx-title">{greeting},<br /><em>Fares.</em></h1>
+          <p className="vx-eyebrow"><i className="vx-live" /> {today} · {isManager ? 'Admin workspace' : 'Employee workspace'}</p>
+          <h1 className="vx-title">{greeting},<br /><em>{firstName}.</em></h1>
           <p className="vx-lede">
-            {pending ? `${pending} request${pending === 1 ? ' is' : 's are'} waiting for your decision` : 'Nothing is waiting on you right now'}, and {money(total)} is moving through the grid.
+            {pending ? `${pending} request${pending === 1 ? ' is' : 's are'} ${isManager ? 'waiting for your decision' : 'waiting for admin approval'}` : 'Nothing is waiting on you right now'}, and {money(total)} is moving through the grid.
           </p>
           <div className="vx-hero-actions">
-            <button className="vx-btn vx-btn-primary" onClick={() => go('create-request')}>New request <Icon name="arrow" size={16} /></button>
+            {isManager
+              ? <button className="vx-btn vx-btn-primary" onClick={() => go('approvals')}>Review approvals <Icon name="arrow" size={16} /></button>
+              : <button className="vx-btn vx-btn-primary" onClick={() => go('create-request')}>New request <Icon name="arrow" size={16} /></button>}
             <button className="vx-btn vx-btn-glass" onClick={() => window.dispatchEvent(new Event('open-command-palette'))}>Jump anywhere <kbd>Ctrl K</kbd></button>
           </div>
         </div>
         <div className="vx-hero-stage">
           <CableHero view="cutaway" />
-          <button className="vx-callout vx-callout-a" onClick={() => go('approvals')}><small>Under review</small><b><Count value={pending} pad={2} /></b></button>
+          <button className="vx-callout vx-callout-a" onClick={() => go(isManager ? 'approvals' : 'my-requests')}><small>Under review</small><b><Count value={pending} pad={2} /></b></button>
           <div className="vx-callout vx-callout-b"><small>In the pipeline</small><b>EGP {compact}</b></div>
           <button className="vx-callout vx-callout-c" onClick={() => go('my-requests')}><small>Approved</small><b><Count value={approved} pad={2} /></b></button>
         </div>
@@ -990,6 +1002,25 @@ const EMPTY_FORM = {
 function CreateRequest({ onSubmit, go, initial }) {
   const [form, setForm] = useState(() => (initial ? { ...EMPTY_FORM, ...initial } : EMPTY_FORM));
   const [attachment, setAttachment] = useState(initial?.attachmentName || '');
+  const [attachmentPath, setAttachmentPath] = useState(initial?.attachmentPath || '');
+  const [uploading, setUploading] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  async function pickPdf(file) {
+    if (!file) return;
+    setFormError('');
+    if (file.type && file.type !== 'application/pdf') { setFormError('The request document must be a PDF file.'); return; }
+    setUploading(true);
+    try {
+      const path = await uploadQuotePdf(file, `request-${initial?.id || 'new'}`);
+      setAttachment(file.name);
+      setAttachmentPath(path);
+    } catch (err) {
+      setFormError(`Could not upload the PDF: ${err.message}`);
+    } finally {
+      setUploading(false);
+    }
+  }
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
   const total = (Number(form.quantity) || 0) * (Number(form.unitPrice) || 0);
@@ -1002,6 +1033,7 @@ function CreateRequest({ onSubmit, go, initial }) {
       title: draftTitle,
       item: form.item.trim() || draftTitle,
       attachmentName: attachment,
+      attachmentPath,
       status: 'Draft',
       cost: total,
       quantity: Number(form.quantity) || 1
@@ -1010,13 +1042,16 @@ function CreateRequest({ onSubmit, go, initial }) {
 
   function submitRequest(event) {
     event.preventDefault();
+    setFormError('');
     if (!event.currentTarget.reportValidity()) return;
+    if (uploading) { setFormError('Wait for the PDF to finish uploading.'); return; }
     onSubmit({
       ...form,
       id: initial?.id,
       title: form.title.trim(),
       item: form.item.trim() || form.title.trim(),
       attachmentName: attachment,
+      attachmentPath,
       status: 'Under Review',
       cost: total,
       quantity: Number(form.quantity) || 1,
@@ -1035,6 +1070,12 @@ function CreateRequest({ onSubmit, go, initial }) {
             Cancel
           </Button>
         }
+      />
+
+      <DraftRequest
+        pdf={attachmentPath ? { path: attachmentPath, name: attachment } : null}
+        onPdf={({ path, name }) => { setAttachmentPath(path); setAttachment(name); setFormError(''); }}
+        onApply={(patch) => setForm((current) => ({ ...current, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) }))}
       />
 
       <form className="request-form" onSubmit={submitRequest}>
@@ -1167,12 +1208,12 @@ function CreateRequest({ onSubmit, go, initial }) {
             <input type="date" value={form.requiredDate} onChange={set('requiredDate')} required />
           </label>
           <label className="field">
-            <span>Delivery Location</span>
-            <input value={form.location} onChange={set('location')} placeholder="e.g. Cairo Headquarters" />
+            <span>Delivery Location <i>*</i></span>
+            <input value={form.location} onChange={set('location')} placeholder="e.g. Cairo Headquarters" required />
           </label>
           <label className="field">
-            <span>Delivery Notes</span>
-            <input value={form.notes} onChange={set('notes')} placeholder="Optional site or receiving notes" />
+            <span>Delivery Notes <i>*</i></span>
+            <input value={form.notes} onChange={set('notes')} placeholder="Site, gate or receiving notes" required />
           </label>
         </Card>
 
@@ -1192,23 +1233,30 @@ function CreateRequest({ onSubmit, go, initial }) {
           </label>
 
           <label className="field">
-            <span>Detailed Technical Specifications</span>
+            <span>Detailed Technical Specifications <i>*</i></span>
             <textarea
               rows="2"
               value={form.technicalSpecs}
               onChange={set('technicalSpecs')}
               placeholder="Electrical, physical or standard requirements..."
+              required
             />
           </label>
 
-          <label className="file-picker">
-            <Icon name="plus" size={16} />
-            <span>{attachment || 'Attach supporting document (RFP/BOM)'}</span>
-            <input type="file" onChange={(e) => setAttachment(e.target.files?.[0]?.name || '')} />
+          <label className={`file-picker ${attachmentPath ? 'is-attached' : ''}`}>
+            <Icon name={attachmentPath ? 'check' : 'plus'} size={16} />
+            <span>{uploading ? 'Uploading PDF…' : attachmentPath ? `${attachment} · change` : 'Attach a request PDF (RFP / BOM), optional'}</span>
+            <input type="file" accept="application/pdf" onChange={(e) => pickPdf(e.target.files?.[0])} />
           </label>
+          {attachmentPath && !uploading && (
+            <button type="button" className="file-remove" onClick={() => { setAttachmentPath(''); setAttachment(''); }}>
+              Remove the PDF
+            </button>
+          )}
         </Card>
 
         <div className="form-actions">
+          {formError && <p className="form-error" role="alert">{formError}</p>}
           <Button variant="secondary" onClick={() => go('my-requests')}>
             Cancel
           </Button>
@@ -1297,7 +1345,7 @@ function MyRequests({ requests, go, search, deleteDraft }) {
 /* =========================================================================
    SECTION 3: REQUEST DETAILS (FULL REQUEST INFO + VISIBLE TRACK BUTTON)
    ========================================================================= */
-function RequestDetails({ request, order, go, updateStatus, togglePublication }) {
+function RequestDetails({ request, order, go, updateStatus, togglePublication, canApprove = false }) {
   const [rejectOpen, setRejectOpen] = useState(false);
 
   if (!request) return <EmptyRequests go={go} />;
@@ -1316,7 +1364,12 @@ function RequestDetails({ request, order, go, updateStatus, togglePublication })
           <Button variant="outline" onClick={() => go('request-tracking', request.id)} icon="track">
             Track Request
           </Button>
-          {isApproved && (
+          {request.attachmentPath && (
+            <Button variant="secondary" onClick={() => openQuotePdf(request.attachmentPath).catch((e) => window.alert(e.message))}>
+              Open request PDF
+            </Button>
+          )}
+          {isApproved && canApprove && (
             <Button
               variant="secondary"
               onClick={() => togglePublication(request.id)}
@@ -1340,7 +1393,7 @@ function RequestDetails({ request, order, go, updateStatus, togglePublication })
         </div>
         <div className="summary-status">
           <StatusPill status={request.status} />
-          {isUnderReview && (
+          {isUnderReview && canApprove && (
             <div className="review-actions">
               <Button variant="danger-outline" onClick={() => setRejectOpen(true)}>
                 Reject
@@ -1356,7 +1409,7 @@ function RequestDetails({ request, order, go, updateStatus, togglePublication })
       {/* APPROVAL CONDITIONS BANNER */}
       {isUnderReview && (
         <div className="data-boundary-note" style={{ borderLeftColor: '#dd7c35' }}>
-          <strong>Status: Under Review.</strong> This request is currently awaiting department and procurement approval. Full purchase order and shipment tracking becomes available after approval and Purchase Order creation.
+          <strong>Status: Waiting for admin approval.</strong> {canApprove ? 'Approve it to publish it to suppliers automatically, or reject it.' : 'The admin reviews it next; once approved it goes to suppliers automatically.'} Full purchase order and shipment tracking becomes available after approval and Purchase Order creation.
         </div>
       )}
 
@@ -1605,7 +1658,6 @@ function TrackRequests({ requests, orders, quotations, go }) {
    SECTION 2: DEDICATED REQUEST TRACKING DETAILS (EXACT 10 STAGES + APPROVAL GATE)
    ========================================================================= */
 function RequestTracking({ request, order, quotations, go }) {
-  const remoteTracking = useRemoteTracking(request && request.id);
   if (!request) return <EmptyRequests go={go} />;
 
   const isDraft = request.status === 'Draft';
@@ -1753,17 +1805,12 @@ function RequestTracking({ request, order, quotations, go }) {
           ]}
         />
 
-        {remoteTracking && (
-          <ApprovalHistory history={remoteTracking.history} timeline={remoteTracking.timeline} />
-        )}
-
         {/* Clean 10-Stage Visual Timeline */}
         <div className="request-timeline" style={{ marginTop: '24px' }}>
           {STAGES.map((stageName, i) => {
-            const remoteStage = remoteTracking && !isDraft ? remoteTracking.timeline[i] : null;
-            const isBlocked = remoteStage ? remoteStage.state === 'rejected' : isRejected && i >= 2;
-            const isDone = remoteStage ? remoteStage.state === 'completed' : !isDraft && !isBlocked && i < currentStageIdx;
-            const isCurrent = remoteStage ? remoteStage.state === 'current' : !isDraft && !isBlocked && i === currentStageIdx;
+            const isBlocked = isRejected && i >= 2;
+            const isDone = !isDraft && !isBlocked && i < currentStageIdx;
+            const isCurrent = !isDraft && !isBlocked && i === currentStageIdx;
 
             return (
               <div
@@ -1776,7 +1823,7 @@ function RequestTracking({ request, order, quotations, go }) {
                   <small>
                     {isCurrent ? 'Current Active Stage' : isDone ? 'Completed' : isBlocked ? 'Blocked by Rejection' : 'Upcoming Stage'}
                   </small>
-                  <p>{remoteStage ? remoteStage.description : stageExplanations[i]}</p>
+                  <p>{stageExplanations[i]}</p>
                 </div>
               </div>
             );
@@ -1986,51 +2033,60 @@ function Analytics({ requests, go }) {
   );
 }
 
-function Assistant({ requests, quotations, orders, go }) {
+function Assistant({ go, userName = '' }) {
+  const first = String(userName || '').split(/\s+/)[0] || 'there';
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hello Fares. I can help you find information in this workspace and take you to the right procurement workflow. What are you working on?',
+      text: `Hi ${first}, I'm Volt. Ask me anything about your requests, approvals, offers or orders, or tell me what you need to buy and I'll recommend the right specs and price. Arabic or English.`,
       action: null
     }
   ]);
   const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const listRef = useRef(null);
 
-  function send(text = value) {
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages, busy]);
+
+  // a shortcut button under the answer, picked from what the user asked
+  function actionFor(text) {
+    const t = text.toLowerCase();
+    if (/(اعمل|عايز|محتاج|create|new|need|buy|اشتري)/.test(t) && /(ريكوست|طلب|request|لاب|laptop|موبايل|phone|كابل|cable)/.test(t)) return { label: 'Create it with Volt', page: 'create-request' };
+    if (/(approv|pending|موافق|مستني)/.test(t)) return { label: 'Open approvals', page: 'approvals' };
+    if (/(order|po-|أوردر|اوردر|أمر شراء)/.test(t)) return { label: 'Open purchase orders', page: 'purchase-orders' };
+    if (/(offer|quot|عرض|عروض|مورد)/.test(t)) return { label: 'Review supplier offers', page: 'supplier-offers' };
+    return null;
+  }
+
+  async function send(text = value) {
     const msg = text.trim();
-    if (!msg) return;
-    setMessages((m) => [...m, { role: 'user', text: msg }]);
+    if (!msg || busy) return;
+    const history = [...messages, { role: 'user', text: msg }];
+    setMessages(history);
     setValue('');
-
-    const lower = msg.toLowerCase();
-    let reply = `I can search the local procurement records and guide you through supported workflows. This workspace contains ${requests.length} requests. This demo uses local rules and browser data; it is not connected to a live AI service.`;
-    let action = null;
-    if (lower.includes('approval') || lower.includes('pending')) {
-      const pending = requests.filter((r) => r.status === 'Under Review');
-      reply = pending.length ? `${pending.length} request${pending.length===1?' is':'s are'} waiting for review: ${pending.slice(0,3).map((r)=>`${r.id} — ${r.title}`).join('; ')}.` : 'There are no requests waiting for review in the current local records.';
-      action = { label: 'Open approvals', page: 'approvals' };
-    } else if (lower.includes('order') || lower.includes('po')) {
-      reply = orders?.length ? `There ${orders.length===1?'is':'are'} ${orders.length} purchase order${orders.length===1?'':'s'} in the local workspace: ${orders.slice(0,3).map((o)=>`${o.id} · ${o.status}`).join('; ')}.` : 'There are no purchase orders in the local workspace yet.';
-      action = { label: 'Open purchase orders', page: 'purchase-orders' };
-    } else if (lower.includes('offer') || lower.includes('quotation') || lower.includes('supplier')) {
-      reply = quotations?.length ? `${quotations.length} supplier offer${quotations.length===1?'':'s'} are recorded: ${quotations.slice(0,3).map((q)=>`${q.id} · ${q.status}`).join('; ')}.` : 'No supplier offers have been recorded in this local workspace yet.';
-      action = { label: 'Review supplier offers', page: 'supplier-offers' };
-    } else if (lower.includes('request') || lower.includes('pr-')) {
-      const match = requests.find((r)=>lower.includes(r.id.toLowerCase()));
-      reply = match ? `${match.id} — ${match.title}. Status: ${match.status}. Estimated value: ${money(match.cost)}.` : `There are ${requests.length} requests saved locally. ${requests.slice(0,3).map((r)=>`${r.id} · ${r.status}`).join('; ')}`;
-      action = { label: 'Open my requests', page: 'my-requests' };
-    } else if (lower.includes('create') || lower.includes('new')) {
-      reply = 'I can take you to the purchase request form. You can save a draft or submit it for review there.';
-      action = { label: 'Create a request', page: 'create-request' };
+    setBusy(true);
+    try {
+      const { reply } = await callAI({
+        action: 'chat',
+        messages: history.slice(1).map((m) => ({ role: m.role, content: m.text })),
+      });
+      const action = actionFor(msg);
+      // "Create it with Volt" carries the need and Volt's recommendation to the request form
+      if (action?.page === 'create-request') action.draft = `${msg}\n\nVolt recommended: ${reply}`.slice(0, 2900);
+      setMessages((m) => [...m, { role: 'assistant', text: reply, action }]);
+    } catch (err) {
+      setMessages((m) => [...m, { role: 'assistant', text: `I couldn't answer that: ${err.message}`, action: null }]);
+    } finally {
+      setBusy(false);
     }
-
-    setMessages((m) => [...m, { role: 'assistant', text: reply, action }]);
   }
 
   return (
     <section className="assistant-experience">
-      <aside className="assistant-presence"><p className="eyebrow">PROCUREMENT COMPANION · LOCAL DEMO</p><h1>Let’s move<br/><em>work forward.</em></h1><p className="assistant-presence-copy">A calm place to find the next step in your procurement work.</p><Robot className="vx-robot-assistant" /><div className="assistant-status"><i/> WORKSPACE CONTEXT READY</div><p className="assistant-boundary">Replies use request, offer and order records stored in this browser. No live AI connection is configured.</p></aside>
-      <div className="assistant-conversation"><header className="assistant-conversation-head"><div><span className="assistant-presence-dot"/><div><strong>Procurement guide</strong><small>Here to help you navigate your work</small></div></div><span className="assistant-local-tag">LOCAL WORKSPACE</span></header><div className="assistant-prompt-label">START WITH A TOPIC</div><div className="assistant-prompts">{[['My approvals','approval'],['Purchase orders','purchase orders'],['Supplier offers','supplier offers'],['My requests','my requests']].map(([label,q])=><button key={label} onClick={()=>send(q)}>{label}<Icon name="arrow" size={13}/></button>)}</div><div className="assistant-messages" aria-live="polite">{messages.map((m,i)=><article key={i} className={`assistant-message ${m.role}`}><span className="message-mark">{m.role==='assistant'?<i/>:'FA'}</span><div className="message-content"><span className="message-speaker">{m.role==='assistant'?'PROCUREMENT GUIDE':'YOU'}</span><p>{m.text}</p>{m.action&&<button className="assistant-action" onClick={()=>go(m.action.page)}>{m.action.label}<Icon name="arrow" size={14}/></button>}</div></article>)}</div><form className="assistant-composer" onSubmit={(e)=>{e.preventDefault();send();}}><span className="composer-mark">↗</span><input value={value} onChange={(e)=>setValue(e.target.value)} placeholder="Ask about requests, approvals, offers or orders…" aria-label="Ask the procurement guide"/><button type="submit" disabled={!value.trim()} aria-label="Send message"><Icon name="arrow" size={17}/></button></form></div>
+      <aside className="assistant-presence"><p className="eyebrow">PROCUREMENT COMPANION · VOLT AI</p><h1>Let’s move<br/><em>work forward.</em></h1><p className="assistant-presence-copy">A calm place to find the next step in your procurement work.</p><Robot className="vx-robot-assistant" /><div className="assistant-status"><i/> {busy ? 'VOLT IS THINKING…' : 'CONNECTED TO VOLT AI'}</div><p className="assistant-boundary">Volt answers from the live portal data you're allowed to see, and recommends right-sized specs and prices.</p></aside>
+      <div className="assistant-conversation"><header className="assistant-conversation-head"><div><span className="assistant-presence-dot"/><div><strong>Volt</strong><small>Your procurement assistant</small></div></div><span className="assistant-local-tag">LIVE AI</span></header><div className="assistant-prompt-label">START WITH A TOPIC</div><div className="assistant-prompts">{[['What needs my action?','What needs my action right now?'],['Track my requests','Where are my requests now?'],['Compare offers','Summarize the supplier offers and which looks best'],['Recommend specs','I need 50 laptops for staff who use Word, Excel and e-mail. What specs and price do you recommend?']].map(([label,q])=><button key={label} onClick={()=>send(q)}>{label}<Icon name="arrow" size={13}/></button>)}</div><div className="assistant-messages" aria-live="polite" ref={listRef}>{messages.map((m,i)=><article key={i} className={`assistant-message ${m.role}`}><span className="message-mark">{m.role==='assistant'?<i/>:'FA'}</span><div className="message-content"><span className="message-speaker">{m.role==='assistant'?'VOLT':'YOU'}</span><p dir="auto" style={{whiteSpace:'pre-wrap'}}>{m.text}</p>{m.action&&<button className="assistant-action" onClick={()=>{ if (m.action.draft) { try { sessionStorage.setItem('volt-draft-need', m.action.draft); } catch { /* ignore */ } } go(m.action.page); }}>{m.action.label}<Icon name="arrow" size={14}/></button>}</div></article>)}{busy&&<article className="assistant-message assistant"><span className="message-mark"><i/></span><div className="message-content"><span className="message-speaker">VOLT</span><p>Thinking…</p></div></article>}</div><form className="assistant-composer" onSubmit={(e)=>{e.preventDefault();send();}}><span className="composer-mark">↗</span><input value={value} onChange={(e)=>setValue(e.target.value)} placeholder="Ask Volt anything… (Arabic or English)" aria-label="Ask Volt" dir="auto" disabled={busy}/><button type="submit" disabled={!value.trim()||busy} aria-label="Send message"><Icon name="arrow" size={17}/></button></form></div>
     </section>
   );
 }
@@ -2153,17 +2209,26 @@ function EmployeeOffers({ quotations, decide }) {
   );
 }
 
-function EmployeeOrders({ orders, confirmReceipt }) {
+function EmployeeOrders({ orders, confirmReceipt, completed = false, completedCount = 0, go }) {
   return (
     <>
       <PageHeading
-        title="Purchase Orders"
-        subtitle="Official orders issued to vendors. Final receipt confirmation is strictly an employee authority."
-        eyebrow="PURCHASE ORDERS & RECEIPT"
+        title={completed ? 'Completed Orders' : 'Purchase Orders'}
+        subtitle={completed
+          ? 'Orders that were delivered, inspected and confirmed. They are closed and kept here as a record.'
+          : 'Official orders issued to vendors. Final receipt confirmation is strictly an employee authority.'}
+        eyebrow={completed ? 'CLOSED ORDERS' : 'PURCHASE ORDERS & RECEIPT'}
       />
 
-      <section className="employee-order-board" aria-label="Purchase order fulfillment">
-        <div className="employee-order-summary"><span>{orders.length} issued orders</span><span>Receipt confirmation is available when a delivery arrives</span></div>
+      <section className="employee-order-board" aria-label={completed ? 'Completed purchase orders' : 'Purchase order fulfillment'}>
+        <div className="employee-order-summary">
+          <span>{orders.length} {completed ? 'completed orders' : 'open orders'}</span>
+          {completed
+            ? <button type="button" className="order-switch" onClick={() => go?.('purchase-orders')}>Open orders →</button>
+            : completedCount
+              ? <button type="button" className="order-switch" onClick={() => go?.('completed-orders')}>Completed orders ({completedCount}) →</button>
+              : <span>Receipt confirmation is available when a delivery arrives</span>}
+        </div>
         <div className="employee-order-list">
           {orders.map((o) => {
             const canConfirm = ['Delivered', 'Delivered — Awaiting Employee Confirmation'].includes(o.status);
@@ -2180,8 +2245,12 @@ function EmployeeOrders({ orders, confirmReceipt }) {
         </div>
         {orders.length === 0 && (
             <div className="empty-state">
-              <h2>No purchase orders yet</h2>
-              <p>Accept a supplier quotation in Supplier Offers to issue an official Purchase Order.</p>
+              <h2>{completed ? 'No completed orders yet' : 'No open purchase orders'}</h2>
+              <p>{completed
+                ? 'When you confirm receipt of a delivery, the order is closed and moves here.'
+                : completedCount
+                  ? 'Every order has been received and closed. You can find them in Completed Orders.'
+                  : 'Accept a supplier quotation in Supplier Offers to issue an official Purchase Order.'}</p>
             </div>
           )}
       </section>

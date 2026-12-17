@@ -1,11 +1,12 @@
 import './storage-shim.js';
-import './sync.js';
+import './db.js';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import Intro from './intro/Intro.jsx';
 import CopperCable from './fun/CopperCable.jsx';
 import Volt from './fun/Volt.jsx';
+import Sparky from './fun/Sparky.jsx';
 import '@fontsource/instrument-serif/400.css';
 import '@fontsource/instrument-serif/400-italic.css';
 import '@fontsource-variable/inter-tight';
@@ -21,6 +22,7 @@ function Root() {
     <>
       {showApp && <App />}
       {showApp && <Volt />}
+      {showApp && <Sparky />}
       <CopperCable />
       {showIntro && (
         <Intro

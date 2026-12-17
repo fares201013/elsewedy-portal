@@ -137,7 +137,7 @@ html[data-theme] body:not(.lx-body) kbd,.vx-ambient~* kbd{font-family:var(--vx-m
 /* fields */
 html[data-theme] body:not(.lx-body) .field>span,html[data-theme] body:not(.lx-body) label>span{color:var(--vx-mute) !important;font-size:12px;font-weight:600;letter-spacing:.01em}
 html[data-theme] body:not(.lx-body) .field input,html[data-theme] body:not(.lx-body) .field select,html[data-theme] body:not(.lx-body) .field textarea,html[data-theme] body:not(.lx-body) .filters input,html[data-theme] body:not(.lx-body) .filters select,html[data-theme] body:not(.lx-body) .filter-search,html[data-theme] body:not(.lx-body) input[type="text"],html[data-theme] body:not(.lx-body) input[type="email"],html[data-theme] body:not(.lx-body) input[type="password"],html[data-theme] body:not(.lx-body) input[type="number"],html[data-theme] body:not(.lx-body) input[type="date"],html[data-theme] body:not(.lx-body) input[type="search"],html[data-theme] body:not(.lx-body) select,html[data-theme] body:not(.lx-body) textarea{border-radius:14px !important;border:1px solid var(--vx-line) !important;background:var(--vx-panel) !important;color:var(--vx-ink) !important;transition:border-color .3s,box-shadow .3s,background .3s}
-html[data-theme] body:not(.lx-body) .field input:focus,html[data-theme] body:not(.lx-body) .field select:focus,html[data-theme] body:not(.lx-body) .field textarea:focus,html[data-theme] body:not(.lx-body) input:focus,html[data-theme] body:not(.lx-body) select:focus,html[data-theme] body:not(.lx-body) textarea:focus{outline:0 !important;border-color:var(--vx-volt) !important;box-shadow:0 0 0 4px var(--vx-volt-soft) !important;background:var(--vx-panel2) !important}
+html[data-theme] body:not(.lx-body) .field input:focus,html[data-theme] body:not(.lx-body) .field select:focus,html[data-theme] body:not(.lx-body) .field textarea:focus,html[data-theme] body:not(.lx-body) input:focus,html[data-theme] body:not(.lx-body) select:focus,html[data-theme] body:not(.lx-body) textarea:focus{outline:0 !important;border-color:var(--vx-volt) !important;box-shadow:0 0 0 4px var(--vx-volt-soft) !important}
 html[data-theme] body:not(.lx-body) .global-search input,html[data-theme] body:not(.lx-body) .global-search input:focus,html[data-theme] body:not(.lx-body) .cmdk input{border:0 !important;box-shadow:none !important;background:transparent !important}
 html[data-theme] body:not(.lx-body) input::placeholder,html[data-theme] body:not(.lx-body) textarea::placeholder{color:var(--vx-dim) !important}
 html[data-theme] body:not(.lx-body) select option{background:var(--vx-panel-solid);color:var(--vx-ink)}
@@ -510,3 +510,33 @@ html[data-theme] body:not(.lx-body) .card.approval-timeline{padding:clamp(20px,2
 .vx-sync-stack{position:fixed;right:20px;bottom:20px;z-index:92;display:flex;flex-direction:column;gap:10px;pointer-events:none}
 .vx-sync-toast{display:flex;align-items:center;gap:14px;min-width:280px;max-width:380px;padding:14px 18px;border-radius:18px;border:1px solid var(--vx-line2);background:color-mix(in srgb,var(--vx-panel-solid) 92%,transparent);backdrop-filter:blur(16px);box-shadow:var(--vx-shadow),0 0 0 1px var(--vx-volt-soft);color:var(--vx-ink);font-family:var(--vx-sans);font-size:13.5px;font-weight:600;animation:vx-pop .5s var(--vx-ease) both}
 .vx-sync-toast small{display:block;margin-bottom:2px;font-family:var(--vx-mono);font-size:9.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--vx-volt)}
+
+/* ---------- real sign-in (Supabase) ---------- */
+html[data-theme] body:not(.lx-body) .auth-error{margin:12px 0 0;padding:10px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--vx-bad) 40%,transparent);background:color-mix(in srgb,var(--vx-bad) 10%,transparent);color:var(--vx-bad);font-size:13.5px;font-weight:600}
+html[data-theme] body:not(.lx-body) .demo-accounts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:18px;padding-top:16px;border-top:1px dashed var(--vx-line2)}
+html[data-theme] body:not(.lx-body) .demo-accounts>span{width:100%;font-size:12px;font-weight:700;color:var(--vx-mute)}
+html[data-theme] body:not(.lx-body) .demo-account{padding:6px 11px;border-radius:999px;border:1px solid var(--vx-line2);background:var(--vx-panel2);color:var(--vx-ink);font:500 12.5px var(--vx-mono,ui-monospace,monospace);cursor:pointer;transition:border-color .2s,color .2s}
+html[data-theme] body:not(.lx-body) .demo-account:hover,html[data-theme] body:not(.lx-body) .demo-account:focus-visible{border-color:var(--vx-cu);color:var(--vx-cu)}
+html[data-theme] body:not(.lx-body) .demo-accounts small{width:100%;color:var(--vx-dim);font-size:12px}
+
+/* ---------- audit log ---------- */
+html[data-theme] body:not(.lx-body) .audit-card{padding:20px 22px}
+html[data-theme] body:not(.lx-body) .audit-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px}
+html[data-theme] body:not(.lx-body) .audit-filters{display:flex;flex-wrap:wrap;gap:6px}
+html[data-theme] body:not(.lx-body) .audit-filter{padding:7px 13px;border-radius:999px;border:1px solid var(--vx-line2);background:transparent;color:var(--vx-mute);font:600 13px inherit;cursor:pointer}
+html[data-theme] body:not(.lx-body) .audit-filter.is-on{background:var(--vx-cu-soft);border-color:var(--vx-cu);color:var(--vx-cu)}
+html[data-theme] body:not(.lx-body) .audit-search{flex:1;min-width:180px;padding:9px 13px;border-radius:12px;border:1px solid var(--vx-line2);background:var(--vx-panel2);color:var(--vx-ink);font:inherit}
+html[data-theme] body:not(.lx-body) .audit-table-wrap{overflow-x:auto}
+html[data-theme] body:not(.lx-body) .audit-table{width:100%;border-collapse:collapse;font-size:13.5px}
+html[data-theme] body:not(.lx-body) .audit-table th{text-align:left;padding:10px 12px;font-size:12px;color:var(--vx-mute);border-bottom:1px solid var(--vx-line2);white-space:nowrap}
+html[data-theme] body:not(.lx-body) .audit-table td{padding:11px 12px;border-bottom:1px solid var(--vx-line);vertical-align:middle;color:var(--vx-ink)}
+html[data-theme] body:not(.lx-body) .audit-table td strong{display:block;font-weight:600}
+html[data-theme] body:not(.lx-body) .audit-table td small{display:block;color:var(--vx-dim);font-size:12px;text-transform:capitalize}
+html[data-theme] body:not(.lx-body) .audit-time{font-family:var(--vx-mono,ui-monospace,monospace);font-size:12.5px;color:var(--vx-mute);white-space:nowrap}
+html[data-theme] body:not(.lx-body) .audit-change{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+html[data-theme] body:not(.lx-body) .audit-empty{margin:24px 0;color:var(--vx-mute);text-align:center}
+
+/* ---------- completed orders ---------- */
+html[data-theme] body:not(.lx-body) .order-switch{border:0;background:none;padding:0;color:var(--vx-cu);font:600 13px inherit;cursor:pointer}
+html[data-theme] body:not(.lx-body) .order-switch:hover{text-decoration:underline}
+html[data-theme] body:not(.lx-body) .order-closed-note{align-self:center;color:var(--vx-ok);font-size:13px;font-weight:600}
