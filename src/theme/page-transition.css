@@ -1,0 +1,7 @@
+/* Pages fade in with a transform and a blur. A page that keeps them afterwards
+   (will-change, or an animation held by "both") makes position:fixed dialogs
+   centre on the whole page instead of the screen, so let go of them at the end. */
+html[data-theme] body:not(.lx-body) .page-content > .screen-transition {
+  will-change: auto !important;
+  animation-fill-mode: backwards !important;
+}

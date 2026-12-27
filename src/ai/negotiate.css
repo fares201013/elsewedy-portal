@@ -1,0 +1,55 @@
+/* ---------- Volt Negotiator (same tokens as the Volt AI blocks) ---------- */
+.ng-panel { --ai-cu: var(--vx-cu, #c2581e); --ai-ok: var(--vx-ok, #1f7a4c); --ai-bad: var(--vx-bad, #c41f3a); --ai-warn: var(--vx-warn, #9a6400); --ai-mute: var(--vx-mute, #6f6253); --ai-line: var(--vx-line2, rgba(70,45,20,.2));
+  margin: 10px 0 6px; padding: 14px 16px; border-radius: 16px; border: 1.5px dashed color-mix(in srgb, var(--ai-cu) 45%, transparent);
+  background: color-mix(in srgb, var(--ai-cu) 5%, transparent); text-align: left; }
+.ng-head { display: flex; gap: 12px; align-items: flex-start; }
+.ng-head strong { display: block; font-size: 15px; }
+.ng-head small { color: var(--ai-mute); font-size: 12.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ng-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 12px; }
+.ng-actions .ai-waiting { flex: 1; margin: 0; }
+.ng-stop { margin: 12px 0 0; padding: 10px 12px; border-left: 3px solid var(--ai-bad); border-radius: 8px; background: color-mix(in srgb, var(--ai-bad) 8%, transparent); font-size: 13px; }
+.ng-form { margin-top: 12px; }
+.ng-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ng-grid label, .ng-msg { display: grid; gap: 4px; font-size: 12.5px; }
+.ng-grid span, .ng-msg span { font-weight: 650; }
+.ng-grid input, .ng-msg textarea { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--ai-line); background: var(--vx-panel2, rgba(255,255,255,.75)); color: inherit; font: inherit; font-size: 14px; }
+.ng-grid input:focus-visible, .ng-msg textarea:focus-visible { outline: 2px solid var(--ai-cu); outline-offset: 1px; }
+.ng-grid small, .ng-msg small { color: var(--ai-mute); font-size: 11.5px; }
+.ng-msg { margin-top: 10px; }
+.ng-bad { color: var(--ai-bad) !important; font-weight: 650; }
+.ng-reasons { margin: 10px 0 0; padding: 10px 12px 10px 28px; border-radius: 12px; background: var(--vx-panel2, rgba(255,255,255,.6)); font-size: 12.5px; line-height: 1.5; }
+.ng-timeline { list-style: none; margin: 12px 0 0; padding: 0 0 0 14px; border-left: 2px solid color-mix(in srgb, var(--ai-cu) 35%, transparent); display: grid; gap: 6px; font-size: 12.5px; }
+.ng-timeline li { position: relative; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.ng-timeline li::before { content: ""; position: absolute; left: -19px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--ai-cu); }
+.ng-timeline .ng-counter::before { background: var(--ai-warn); }
+.ng-timeline .ng-accept::before, .ng-timeline .ng-resubmit::before { background: var(--ai-ok); }
+.ng-timeline .ng-decline::before, .ng-timeline .ng-close::before { background: var(--ai-bad); }
+.ng-timeline span { color: var(--ai-mute); }
+.ng-timeline .ng-note { font-style: italic; color: var(--ai-mute); }
+/* the terms card; the timeline has an li.ng-offer too, which must keep the timeline look */
+div.ng-offer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+div.ng-offer span { flex: 1 1 140px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--ai-line); background: var(--vx-panel2, rgba(255,255,255,.7)); }
+div.ng-offer small { display: block; color: var(--ai-mute); font-size: 11.5px; }
+div.ng-offer b { font-size: 17px; }
+.ng-letter { margin: 10px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--vx-panel2, rgba(255,255,255,.7)); font-size: 13.5px; line-height: 1.55; white-space: pre-line; }
+.ng-supplier { margin: 14px 0; }
+
+.ng-savings { display: flex; gap: 14px; align-items: center; margin: 0 0 16px; padding: 16px 20px; border-radius: 20px; border: 1px solid var(--vx-line2, rgba(70,45,20,.2)); background: linear-gradient(120deg, color-mix(in srgb, var(--vx-cu, #c2581e) 12%, transparent), transparent 70%), var(--vx-panel2, rgba(255,255,255,.7)); }
+.ng-savings small { display: block; color: var(--vx-mute, #6f6253); font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+.ng-savings strong { display: block; font-size: 30px; line-height: 1.1; margin: 2px 0; }
+.ng-savings em { font-style: normal; color: var(--vx-mute, #6f6253); font-size: 12.5px; }
+.ng-savings .ai-spark { width: 42px; height: 42px; font-size: 20px; border-radius: 13px; }
+
+/* supplier dock: open counter-offers, on every supplier page */
+.ng-dock { position: fixed; left: 104px; bottom: 18px; z-index: 60; width: min(440px, calc(100vw - 120px)); }
+.ng-dock-pill { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; border: 0; cursor: pointer; color: #fff; font: inherit; font-size: 13.5px; font-weight: 650;
+  background: linear-gradient(120deg, #e07a2c, #b5481b); box-shadow: 0 12px 30px -10px rgba(181,72,27,.7); }
+.ng-dock-pill b { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 999px; background: rgba(255,255,255,.25); font-size: 12px; }
+.ng-dock-pill:focus-visible { outline: 3px solid color-mix(in srgb, #e07a2c 50%, transparent); outline-offset: 2px; }
+.ng-dock-body { max-height: min(70vh, 640px); overflow: auto; margin-bottom: 10px; padding: 6px; border-radius: 20px; background: #fbf6ef; backdrop-filter: blur(18px); box-shadow: 0 30px 60px -20px rgba(60,30,10,.35); border: 1px solid var(--vx-line2, rgba(70,45,20,.2)); }
+.ng-dock-body .ng-panel { margin: 6px; background: #fff; }
+.ng-dock-title { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 2px; font-size: 13px; font-weight: 700; }
+.ng-dock-title button { border: 0; background: none; font-size: 18px; cursor: pointer; color: inherit; }
+@media (max-width: 760px) { .ng-grid { grid-template-columns: 1fr; } .ng-dock { left: 10px; bottom: 76px; width: calc(100vw - 20px); } }
+[data-theme="dark"] .ng-dock-body { background: #1f1913; }
+[data-theme="dark"] .ng-dock-body .ng-panel { background: #2a221b; }

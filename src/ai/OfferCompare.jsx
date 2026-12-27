@@ -4,6 +4,8 @@ import { AnalysisLists } from './QuotePdf.jsx';
 import { compareSheet, riskSheet, LIGHT } from './risk.js';
 import { useSupplierData, keyOf } from './ratings.js';
 import SupplierRatings, { Stars } from './SupplierRatings.jsx';
+import NegotiationPanel from './NegotiationPanel.jsx';
+import { useNegotiations, useNegotiationSavings, NEG_OPEN, NEG_STATUS } from './negotiate.js';
 import './ai.css';
 import './evaluate.css';
 
@@ -89,6 +91,9 @@ export default function OfferCompare({ isManager = false, quotations, requests, 
   const [tab, setTab] = useState('offers');
   const [sheetOpen, setSheetOpen] = useState({});
   const [riskOpen, setRiskOpen] = useState({});
+  const [negOpen, setNegOpen] = useState({});
+  const negotiations = useNegotiations();
+  const savings = useNegotiationSavings();
   const supplierData = useSupplierData();
   const ratingFor = (name) => supplierData.summary.get(keyOf(name)) || null;
 
@@ -147,6 +152,17 @@ export default function OfferCompare({ isManager = false, quotations, requests, 
         subtitle="Offers are grouped per request and compared side by side. Volt reads each quotation PDF and checks it against your requirements."
         eyebrow="COMMERCIAL EVALUATION"
       />
+
+      {isManager && (
+        <section className="ng-savings" aria-label="Saved by negotiation">
+          <span className="ai-spark">✦</span>
+          <div>
+            <small>Saved by Volt Negotiator</small>
+            <strong>{money(savings.saved)}</strong>
+            <em>First price minus final price of accepted quotations · {savings.deals} deal{savings.deals === 1 ? '' : 's'} · {savings.open} negotiation{savings.open === 1 ? '' : 's'} open</em>
+          </div>
+        </section>
+      )}
 
       <div className="ev-tabs" role="tablist" aria-label="Supplier evaluation">
         <button type="button" role="tab" aria-selected={tab === 'offers'} className={tab === 'offers' ? 'on' : ''} onClick={() => setTab('offers')}>Compare offers &amp; risk</button>
@@ -249,13 +265,18 @@ export default function OfferCompare({ isManager = false, quotations, requests, 
                           <td><StatusPill status={q.status} /></td>
                           <td className="ai-actions">
                             <button type="button" className="ai-link" onClick={() => setRiskOpen((o) => ({ ...o, [q.id]: !o[q.id] }))}>{riskOpen[q.id] ? 'Hide risk' : 'Risk'}</button>
+                            {isManager && (NEG_OPEN.includes(q.status) || negotiations.byQuote[q.id]) && (
+                              <button type="button" className="ai-link" onClick={() => setNegOpen((o) => ({ ...o, [q.id]: !o[q.id] }))}>{negOpen[q.id] ? 'Hide negotiation' : '✦ Negotiate with Volt'}</button>
+                            )}
+                            {!isManager && negotiations.byQuote[q.id] && <span className={`ai-badge ${NEG_STATUS[negotiations.byQuote[q.id].status].tone}`}>{NEG_STATUS[negotiations.byQuote[q.id].status].label}</span>}
                             {a && <button type="button" className="ai-link" onClick={() => setOpen((o) => ({ ...o, [q.id]: !o[q.id] }))}>{open[q.id] ? 'Hide' : 'Details'}</button>}
                             {q.filePath && <button type="button" className="ai-link" onClick={() => openQuotePdf(q.filePath).catch((e) => notify?.(e.message))}>PDF</button>}
                           </td>
                         </tr>
-                        {(open[q.id] || riskOpen[q.id] || actionable(q)) && (
+                        {(open[q.id] || riskOpen[q.id] || negOpen[q.id] || actionable(q)) && (
                           <tr className="ai-row-detail">
                             <td colSpan={7}>
+                              {isManager && negOpen[q.id] && <NegotiationPanel q={q} neg={negotiations.byQuote[q.id]} money={money} notify={notify} Button={Button} onChange={negotiations.reload} />}
                               {riskOpen[q.id] && <RiskCard sheet={{ q, ...riskSheet(q, liveQuotes.length ? liveQuotes : [q], request, ratingFor(q.supplierName), money) }} />}
                               {open[q.id] && a && (
                                 <div className="ai-detail">
